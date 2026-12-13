@@ -3,7 +3,9 @@ package com.firesky.launcher
 import androidx.compose.ui.graphics.Color
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -71,6 +73,33 @@ class DetailsTest {
         assertEquals("2 h 28 min · ends ${Prefs.timeOfDay(23, 28)}", Details.onHome(i, nine))
         assertEquals("7.8", Details.score(i))
         assertEquals("5,120 votes", Details.votes(i))
+    }
+
+    /** A series finale can run far longer than the rest, so it doesn't speak for a show's episodes. */
+    @Test fun aSeriesFinaleIsNotATypicalEpisode() {
+        fun lastWas(type: String, runtime: Int, status: String = "Ended") = Details.parse(
+            JSONObject(show.toString()).put("status", status)
+                .put("last_episode_to_air", JSONObject().put("runtime", runtime).put("episode_type", type)),
+            false, "US", "en-US",
+        )
+        assertEquals(0, lastWas("finale", 89).minutes)
+        assertNull(Details.onHome(lastWas("finale", 89), 0))
+        assertEquals(0, lastWas("finale", 89, "Canceled").minutes)
+        assertEquals("about 44 min per episode", Details.onHome(lastWas("standard", 44), 0))
+        // Between seasons, the latest episode is a season's finale, usually much like the rest.
+        assertEquals("about 56 min per episode", Details.onHome(lastWas("finale", 56, "Returning Series"), 0))
+    }
+
+    /** What was kept before finales were left out is asked for again; what's kept now isn't. */
+    @Test fun olderKeptAnswersAreAskedForAgain() {
+        val k = Details.key(false, 12)
+        // As 1.7.0 kept it: recent, with keywords, and no format number.
+        java.io.File(ctx.filesDir, "details.json").writeText(
+            JSONObject().put(k, JSONObject().put("kw", org.json.JSONArray()).put("at", System.currentTimeMillis())).toString(),
+        )
+        assertFalse(Details.fresh(ctx, k))
+        Details.keep(ctx, Details.parse(show, false, "US", "en-US"))
+        assertTrue(Details.fresh(ctx, k))
     }
 
     @Test fun readsAShow() {
