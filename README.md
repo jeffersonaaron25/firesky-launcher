@@ -42,10 +42,11 @@ No ads, no sponsored rows, no account. It learns your habits on the TV and keeps
 
 - **The real sky** for your location, computed on the TV: stars, moon and planets, space station passes, meteor showers, the northern lights, and live clouds.
 - **A place under it:** mountains, a lake or coast, a city on its river whose windows light up after dark, plains or a forest by a lake, islands, or a sea of sand dunes; or shuffle them, each app a new one every morning. Each app gets its own version of the place, and water reflects the real sky. Or choose **space**: no ground at all, just the real stars, the Milky Way, constellations and galaxies, in the app's colour.
-- **Continue watching** from Netflix, Kodi or any app that reports playback, with the time it would end.
-- **Usually now:** the app you tend to open at this hour, learned on the TV.
+- **Continue watching** from Netflix, Kodi or any app that reports playback. When the app shares the duration, you can see how much is left and when you'd finish.
+- **One featured suggestion.** Your unfinished titles and new episodes stay in view. When there's more to browse, press **Right** on the suggestion to see the rest, then **Back** to return to the short row. Highlight a film to see when it would end, or a show for the typical episode length, when known.
+- **Usually now** shows the app you tend to open at this hour when there's nothing to resume. FireSky learns this on the TV.
 - **New on your apps:** new and trending films and shows on the services you have installed, plus new episodes and seasons of what you watch. Optional; needs a free TMDB key.
-- **Picks from what you watch:** as FireSky sees what you finish, watch again or give up on, the rest of the row fills with picks that each say why: the next film in a series you've started, the same director or cinematographer, one for the weather, and a wild card each week. A suggestion you pass over three days running steps aside for a few weeks. Hold OK on one to say you're not interested, or that you've seen it somewhere else and whether you liked it; the picks learn from that too. What you've watched stays on the TV: FireSky looks each title up on TMDB by name, and sends nothing else.
+- **Picks from what you watch.** FireSky learns from what you finish, watch again or give up on. Each pick gives a reason, like the next film in a series you've started or a director you like. There's also a pick for the weather and a wild card each week. A suggestion you pass over three days running steps aside for a few weeks. Hold OK on one to say you're not interested, or that you've seen it somewhere else and whether you liked it; the picks learn from that too. What you've watched stays on the TV: FireSky looks each title up on TMDB by name, and sends nothing else.
 - **Title pages:** the title's own logo, standing in the place its story is set (a film at sea on water, one in New York in the city), with the plot, year, rating, running time, genres, cast and TMDB score, and buttons to play it or watch its trailer in YouTube.
 - **Music:** while music plays on the TV, a Now playing card leads the row with the cover, the song and the artist. Select it, or leave the screen alone, and the song shows large, the whole scene takes the cover's colours, and OK opens the music app. The TV stays awake while you listen.
 - **Weather:** now, the next 12 hours and the week, with a heads-up when rain is coming. Also wind and gusts, humidity, UV, air quality, the length of the day (or the moon's phase at night), and what's worth looking for in tonight's sky: planets, the space station, meteors, the northern lights. Select the temperature in the top corner. No API key needed.
@@ -57,6 +58,10 @@ No ads, no sponsored rows, no account. It learns your habits on the TV and keeps
 - **Idle mode:** after three minutes untouched, only the sky and the clock remain, with lightning in a thunderstorm, and now and then something passing: a hot-air balloon on a calm morning, birds at dusk, a kite on a windy afternoon, a sailboat on the water, a lit train across the plains at night, and fireworks at New Year.
 
 ## Screenshots
+
+![Continue watching with a single suggestion beside it and More on the right](docs/screenshots/tonight.jpg)
+
+*The short row in a Compose test with sample apps, titles and artwork, using FireSky's painted backdrop. The TV captures below show the longer row.*
 
 | | |
 |---|---|
@@ -173,12 +178,13 @@ The page your phone opens from the QR code walks through this too.
 | Button | Action |
 |---|---|
 | **OK** | Open the selected app or title |
+| **Right** on the featured suggestion when **More** appears | Reveal the rest of the row and select the next suggestion |
 | **Hold OK** or **Menu (☰)** | Options for the selected tile: move or hide it, or hide a card or see its details. On a suggestion: not interested, or seen it and whether you liked it. On the Settings tile: FireSky settings, or Amazon's home screen |
 | **Play/Pause** | On a film or show card, its title page. Anywhere else, carry on with what you were last watching |
 | **Up** to the temperature in the corner, then **OK** | Weather |
 | **Home** | Return to FireSky, on the tile you left from. Press again for the first card |
 | **Hold ≡** in another app | The time, the weather and your apps over what's playing |
-| **Back** | Close All apps, the weather, a title page or the settings |
+| **Back** | Close All apps, the weather, a title page or the settings. On Home, fold the longer row back up |
 
 The Settings tile opens Fire TV's own settings. Press **Back** or **Home** to come back.
 

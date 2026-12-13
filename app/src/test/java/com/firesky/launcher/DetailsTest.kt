@@ -68,6 +68,7 @@ class DetailsTest {
         assertEquals(148, i.minutes)
         val nine = java.util.Calendar.getInstance().apply { set(2026, 10, 10, 21, 0, 0) }.timeInMillis
         assertEquals("2 h 28 min · ends ${Prefs.timeOfDay(23, 28)} if you start now", Details.tonight(i, nine))
+        assertEquals("2 h 28 min · ends ${Prefs.timeOfDay(23, 28)}", Details.onHome(i, nine))
         assertEquals("7.8", Details.score(i))
         assertEquals("5,120 votes", Details.votes(i))
     }
@@ -80,9 +81,11 @@ class DetailsTest {
         assertEquals("2019–2023 · 4 seasons · Comedy", Details.facts(i))
         // TMDB didn't say how long an episode is, so nothing is claimed about tonight.
         assertNull(Details.tonight(i, 0))
+        assertNull(Details.onHome(i, 0))
         val timed = Details.parse(JSONObject(show.toString()).put("episode_run_time", org.json.JSONArray(listOf(55))), false, "US", "en-US")
         val nine = java.util.Calendar.getInstance().apply { set(2026, 10, 10, 21, 0, 0) }.timeInMillis
         assertEquals("Episodes about 55 min · the first ends ${Prefs.timeOfDay(21, 55)}", Details.tonight(timed, nine))
+        assertEquals("about 55 min per episode", Details.onHome(timed, nine))
         assertEquals("TV-14", i.rated)
         assertEquals("Created by Ravi Patel and Jo Lind", i.by)
         assertNull(i.trailer)

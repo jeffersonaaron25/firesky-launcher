@@ -208,6 +208,11 @@ private fun isMedia(e: KeyEvent) = e.key in MEDIA
 
 private fun handleKey(s: HomeState, act: Actions, e: KeyEvent, fm: FocusManager): Boolean {
     s.lastInput = SystemClock.uptimeMillis()
+    // A quick Right, OK can arrive together when Home replays the remote. Don't open the old card.
+    s.reveal?.let {
+        it.presses.add(android.view.KeyEvent(e.nativeKeyEvent))
+        return true
+    }
     if (e.type == KeyEventType.KeyDown) s.live?.poke()
     val up = e.type == KeyEventType.KeyUp
     if (s.idle) {
@@ -259,6 +264,17 @@ private fun handleKey(s: HomeState, act: Actions, e: KeyEvent, fm: FocusManager)
         if (up) { s.allApps = false; Sfx.back() }
         return true
     }
+    if (s.browsing && e.key == Key.Back && !s.allApps) {
+        if (up) {
+            // Keep the dock and weather selected. In the row, step back to the featured pick.
+            val shelf = s.rows.getOrNull(1).orEmpty()
+            val short = shelf.atHome()
+            if (shelf.drop(short.size).any { it.key == s.current }) short.lastOrNull()?.let { s.focusNow(it.key) }
+            s.browsing = false
+            Sfx.back()
+        }
+        return true
+    }
     if (playKey(s, act, e)) return true
     // Arrows move focus here so each step can play its note, and a dead end can say so.
     val dir = when (e.key) {
@@ -274,7 +290,16 @@ private fun handleKey(s: HomeState, act: Actions, e: KeyEvent, fm: FocusManager)
         val row = s.rows.firstOrNull { r -> r.any { it.key == s.current } }
         val i = row?.indexOfFirst { it.key == s.current } ?: -1
         if (row != null && i == (if (dir == FocusDirection.Right) row.lastIndex else 0)) {
-            if (e.type == KeyEventType.KeyDown) Sfx.edge()
+            if (e.type == KeyEventType.KeyDown) {
+                // Right goes straight to the next pick. The hint itself is never a focus stop.
+                val next = s.nextPick
+                if (dir == FocusDirection.Right && row === s.rows.getOrNull(1) && next != null) {
+                    s.moved = true
+                    s.browsing = true
+                    s.reveal = HomeState.Reveal(next)
+                    Sfx.move(i + 5)
+                } else Sfx.edge()
+            }
             return true
         }
     }
@@ -383,6 +408,7 @@ private const val ROW_X = 72f
 private const val CARD_W = 224f
 private const val CARD_GAP = 18f
 private const val SHELF_PITCH = CARD_W + CARD_GAP
+private const val MORE_WIDTH = 128f
 /** How the Tonight row changes: what goes leaves first, the rest close up, then the new come in. */
 private const val LEAVE_MS = 260
 private const val MOVE_AFTER_MS = 90L
@@ -395,6 +421,7 @@ private class Going(val card: Card, val slot: Int, val thumb: ImageBitmap?)
 
 /** What the row showed last, and what has just left it. Kept outside of state: it only follows the row. */
 private class ShelfMemory {
+    var browsing = false
     var last: List<String>? = null
     var cards: List<Card> = emptyList()
     val going = LinkedHashMap<String, Going>()
@@ -410,7 +437,7 @@ private class ShelfMemory {
  */
 @Composable
 private fun Shelf(
-    cards: List<Card>, extra: Int, loading: Boolean, thumbOf: (String) -> ImageBitmap?, modifier: Modifier,
+    cards: List<Card>, extra: Int, loading: Boolean, browsing: Boolean, more: Boolean, thumbOf: (String) -> ImageBitmap?, modifier: Modifier,
     card: @Composable (Card, Int, Modifier) -> Unit,
     ghost: @Composable (Card, ImageBitmap?) -> Unit,
     placeholder: @Composable (Int) -> Unit,
@@ -421,12 +448,16 @@ private fun Shelf(
     var gone by remember { mutableIntStateOf(0) }
     if (gone < 0) return
     val keys = cards.map { it.key }
-    val before = mem.last
+    // A deliberate press should reveal the next card immediately, without the stagger for new art.
+    val before = mem.last.takeIf { browsing == mem.browsing }
+    mem.browsing = browsing
     // New to the row since it was last drawn, in order: these come in, one after another.
     val arriving = if (before == null || loading) emptyList() else keys.filter { it !in before }
     if (before != keys) {
         val now = keys.toHashSet()
-        mem.cards.forEachIndexed { i, c -> if (c.key !in now && c.key !in mem.going) mem.going[c.key] = Going(c, i, mem.thumbs[c.key] ?: thumbOf(c.key)) }
+        if (before != null) mem.cards.forEachIndexed { i, c ->
+            if (c.key !in now && c.key !in mem.going) mem.going[c.key] = Going(c, i, mem.thumbs[c.key] ?: thumbOf(c.key))
+        }
         mem.going.keys.removeAll(now)
         mem.last = keys
     }
@@ -441,7 +472,8 @@ private fun Shelf(
         gone++
     }
     val slots = (cards.size + extra).coerceAtLeast(1)
-    Box(modifier.width(z.d(SHELF_PITCH * slots - CARD_GAP)).height(z.d(126))) {
+    val width = SHELF_PITCH * slots - CARD_GAP + if (more) MORE_WIDTH else 0f
+    Box(modifier.width(z.d(width)).height(z.d(126))) {
         for (g in leaving) key("going:" + g.card.key) {
             val k = remember { Animatable(0f) }
             LaunchedEffect(Unit) { k.animateTo(1f, tween(LEAVE_MS, easing = FastOutSlowInEasing)) }
@@ -483,9 +515,31 @@ private fun Shelf(
                     })
             }
         }
+        if (more) MoreHint(Modifier.align(Alignment.CenterStart).offset(z.d(cards.size * SHELF_PITCH + 12), z.d(0)))
         for (i in cards.size until cards.size + extra) Box(Modifier.offset { IntOffset(z.px(i * SHELF_PITCH).roundToInt(), 0) }) { placeholder(i) }
     }
 }
+
+/** A quiet continuation of the row, deliberately smaller than a tile. */
+@Composable
+private fun MoreHint(modifier: Modifier) {
+    val z = LocalDz.current
+    Row(
+        modifier.background(Color.Black.copy(alpha = .38f), CircleShape)
+            .border(z.d(1), Color.White.copy(alpha = .22f), CircleShape)
+            .padding(horizontal = z.d(18), vertical = z.d(10)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(z.d(10)),
+    ) {
+        T("More", 19f, 500)
+        Canvas(Modifier.size(z.d(8), z.d(14))) {
+            val mid = Offset(size.width, size.height / 2)
+            drawLine(Color.White, Offset.Zero, mid, z.px(2), StrokeCap.Round)
+            drawLine(Color.White, mid, Offset(0f, size.height), z.px(2), StrokeCap.Round)
+        }
+    }
+}
+
 /** How far along the row a card can start and still fit, with a sliver of screen to spare. */
 private const val ROW_FIT = 1280f - 16f - ROW_X - CARD_W
 
@@ -519,14 +573,19 @@ private fun Screen(s: HomeState, act: Actions) {
 
     // The two rows are worked out again only when something they show has changed, or time has
     // moved on, and drawn again only if that made a difference: not on every press of the remote.
-    val tonight by remember { derivedStateOf { tick.value; s.backTick; s.tonight() } }
+    val full by remember { derivedStateOf { tick.value; s.backTick; s.tonight() } }
+    val tonight by remember { derivedStateOf { if (s.browsing) full else full.atHome() } }
+    val more = full.size > tonight.size
     val dock by remember { derivedStateOf { tick.value; s.backTick; s.dock() } }
     val wx = s.wxCard()
     // Which tile is selected is read only by the few things that follow it, so moving along a row
     // redraws the two tiles involved and the hero, not the whole screen.
     val focused = remember { mutableStateOf<String?>(null) }
     fun select(k: String?) { focused.value = k; s.current = k }
-    SideEffect { s.rows = listOf(dock, tonight) }
+    SideEffect {
+        s.rows = listOf(dock, tonight)
+        s.nextPick = full.getOrNull(tonight.size)?.key
+    }
     val hero = remember {
         derivedStateOf {
             val f = focused.value
@@ -553,7 +612,7 @@ private fun Screen(s: HomeState, act: Actions) {
     val landed = remember { mutableIntStateOf(0) }
     // More cards than fit on screen, so the row slides along to keep the selected one in view.
     val slide = remember { Animatable(0f) }
-    Follow(s, hero, inShelf, at, tonight.size, landed, wob, shine, slide, dockA)
+    Follow(s, hero, inShelf, at, tonight.size, more, landed, wob, shine, slide, dockA)
 
     val reqs = remember { HashMap<String, FocusRequester>() }
     fun req(k: String) = reqs.getOrPut(k) { FocusRequester() }
@@ -584,6 +643,17 @@ private fun Screen(s: HomeState, act: Actions) {
     LaunchedEffect(s.focusTick) {
         withFrameNanos { }
         focusOn(s.focusKey)
+    }
+
+    val reveal = s.reveal
+    LaunchedEffect(reveal) {
+        if (reveal == null) return@LaunchedEffect
+        withFrameNanos { }
+        if (s.reveal !== reveal) return@LaunchedEffect
+        focusOn(reveal.key)
+        s.reveal = null
+        // The row can change while it's opening. Only replay on the pick the viewer asked for.
+        if (s.focusAt == reveal.key) reveal.presses.forEach { view.dispatchKeyEvent(it) }
     }
 
     // Rain that's on its way shows as cloud first, drifting in from the side the weather is coming from.
@@ -639,7 +709,7 @@ private fun Screen(s: HomeState, act: Actions) {
         Status(s, wx, now, req(HomeState.WX), { select(it.key); s.focusAt = it.key }, Modifier.align(Alignment.TopEnd).padding(top = z.d(42), end = z.d(60)).rising(200f, always = true))
         NowPlaying(s)
 
-        Box(Modifier.offset(z.d(72), z.d(176)).graphicsLayer { alpha = ui }.rising(300f)) { Hero(hero) }
+        Box(Modifier.offset(z.d(72), z.d(176)).graphicsLayer { alpha = ui }.rising(300f)) { Hero(hero, s, now.timeInMillis) }
         if (briefA > 0f) (s.brief ?: lastBrief)?.let { b ->
             Box(Modifier.offset(z.d(72), z.d(176)).rising(300f, always = true).graphicsLayer { alpha = briefA }) { BriefView(b) }
         }
@@ -649,9 +719,9 @@ private fun Screen(s: HomeState, act: Actions) {
         // Cards whose pictures come in after the first load are what the placeholders were waiting for.
         LaunchedEffect(tonight.size) { if (s.loading && s.loadDone) s.loaded() }
         if (tonight.isNotEmpty() || s.loading) {
-            val extra = if (sweep != null) (s.expectCards - tonight.size).coerceAtLeast(0) else 0
+            val extra = if (sweep != null && !more) (s.expectCards - tonight.size).coerceAtLeast(0) else 0
             Shelf(
-                tonight, extra, s.loading, { s.thumbs[it] },
+                tonight, extra, s.loading, s.browsing, more, { s.thumbs[it] },
                 Modifier
                     .offset(z.d(ROW_X), z.d(424))
                     .wrapContentWidth(Alignment.Start, unbounded = true)
@@ -710,7 +780,7 @@ private fun Screen(s: HomeState, act: Actions) {
  */
 @Composable
 private fun Follow(
-    s: HomeState, hero: State<Card?>, inShelf: State<Boolean>, at: State<Int>, cards: Int, landed: State<Int>,
+    s: HomeState, hero: State<Card?>, inShelf: State<Boolean>, at: State<Int>, cards: Int, more: Boolean, landed: State<Int>,
     wob: Animatable<Float, AnimationVector1D>, shine: Animatable<Float, AnimationVector1D>,
     slide: Animatable<Float, AnimationVector1D>, dockA: Animatable<Float, AnimationVector1D>,
 ) {
@@ -744,14 +814,14 @@ private fun Follow(
         s.live?.focus(id, if (c.kind == Kind.WEATHER) null else c.hue.rgb())
     }
 
-    // The first five cards sit where they always have; the row only moves once you go past them.
+    // Let the More hint fit beside the last pick. Folding the row also pulls it back into view.
     val i = at.value
-    LaunchedEffect(i, cards) {
-        if (i < 0) return@LaunchedEffect
+    LaunchedEffect(i, cards, more) {
         val step = CARD_W + CARD_GAP
-        val most = ((cards - 1) * step - ROW_FIT).coerceAtLeast(0f)
+        val fit = if (more) ROW_FIT - MORE_WIDTH else ROW_FIT
+        val most = ((cards - 1) * step - fit).coerceAtLeast(0f)
         val now = slide.value / z.px(1)
-        val want = now.coerceIn(i * step - ROW_FIT, i * step).coerceIn(0f, most)
+        val want = if (i < 0) now.coerceAtMost(most) else now.coerceIn(i * step - fit, i * step).coerceIn(0f, most)
         if (want != now) slide.animateTo(z.px(want), tween(320, easing = FastOutSlowInEasing))
     }
 
@@ -823,7 +893,7 @@ private fun Wallpaper(key: String, tint: Color, dim: Float) {
 /* ---------- hero, status, toast ---------- */
 
 @Composable
-private fun Hero(hero: State<Card?>) {
+private fun Hero(hero: State<Card?>, s: HomeState, now: Long) {
     val z = LocalDz.current
     AnimatedContent(
         targetState = hero.value,
@@ -839,7 +909,9 @@ private fun Hero(hero: State<Card?>) {
             Column(if (card.notes.isNotEmpty()) Modifier.offset(y = -z.d(30)) else Modifier) {
                 Box(Modifier.height(z.d(20))) { if (card.label.isNotEmpty()) T(card.label.uppercase(), 14f, 600, .7f, .16f) }
                 Box(Modifier.height(z.d(116)).widthIn(max = z.d(1130)), contentAlignment = Alignment.CenterStart) { T(card.title, 74f, 600, spacing = -.025f) }
-                if (card.meta.isNotEmpty()) T(card.meta, 26f, 400, .82f)
+                val timing = card.hideId?.let { s.details[it] }?.let { Details.onHome(it, now) }
+                val meta = if (timing == null) card.meta else "${card.meta} · $timing"
+                if (meta.isNotEmpty()) T(meta, 26f, 400, .86f)
                 if (card.sub.isNotEmpty()) Box(Modifier.padding(top = z.d(6))) { T(card.sub, 20f, 400, .6f) }
                 if (card.why.isNotEmpty()) Box(Modifier.padding(top = z.d(10)).widthIn(max = z.d(900))) { T(card.why, 22f, 400, .86f, lines = 2) }
                 if (card.notes.isNotEmpty()) Points(card.notes)
@@ -1053,7 +1125,8 @@ private fun Tile(
                 ) { Box(Modifier.fillMaxHeight().fillMaxWidth(p).background(Color.White)) }
             }
         }
-        if (moving) Box(Modifier.fillMaxSize().border(z.d(3), Color.White, shape))
+        // The lift alone is hard to see against a bright horizon or two similar posters.
+        if (f || moving) Box(Modifier.fillMaxSize().border(z.d(if (moving) 3 else 2), Color.White.copy(alpha = .92f), shape))
     }
 }
 

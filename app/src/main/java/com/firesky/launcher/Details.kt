@@ -151,6 +151,13 @@ object Details {
         return if (i.movie) "${i.length} · $ends if you start now" else "Episodes about ${i.minutes} min · the first $ends"
     }
 
+    /** Beside the app on Home. A show's typical runtime is only an estimate for any one episode. */
+    fun onHome(i: Info, now: Long): String? = when {
+        i.minutes <= 0 -> null
+        !i.movie -> "about ${i.minutes} min per episode"
+        else -> "${i.length} · ${Shows.endsAt(now, i.minutes * 60_000L)}"
+    }
+
     /** "8.5". Null until enough people have voted for the number to mean something. */
     fun score(i: Info): String? = if (i.votes < 20 || i.score <= 0) null else "%.1f".format(Locale.US, i.score)
 
