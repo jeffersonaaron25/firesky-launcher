@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
@@ -290,6 +291,42 @@ class HomeScreenTest {
         assertEquals(dock, s.rows[0])
         assertEquals(2, s.rows[1].size)
         assertTrue(s.rects.getValue("t-resume").left > 0)
+    }
+
+    /** Up from the dock goes back to where you were in the row, and after folding that's the featured pick. */
+    @Test fun upAfterFoldingFromTheDockIsTheFeaturedPick() {
+        suggestions()
+        val row = s.tonight()
+        repeat(5) { press(Key.DirectionRight) }
+        assertEquals(row[5].key, s.focusAt)
+        press(Key.DirectionDown)
+        press(Key.Back); settle()
+        // Not left to whichever card is nearest, which depends on how wide the dock is.
+        assertEquals(row[1].key, s.backTo(up = true))
+        press(Key.DirectionUp)
+        assertEquals(row[1].key, s.focusAt)
+    }
+
+    @Test fun theFeaturedPickTellsAScreenReaderThereIsMore() {
+        suggestions()
+        rule.onAllNodes(hasStateDescription(MORE_HINT)).assertCountEquals(1)
+        press(Key.DirectionRight); press(Key.DirectionRight)
+        rule.onAllNodes(hasStateDescription(MORE_HINT)).assertCountEquals(0)
+    }
+
+    @Test fun aNewEpisodeSaysHowLongEpisodesRunButAShowInProgressDoesnt() {
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        s.watching = listOf(Watching.Item("com.netflix.ninja", "first", "Show 1", 2, 4, null, null, 0, null,
+            13 * 60_000L, 45 * 60_000L, System.currentTimeMillis()))
+        s.shows = mapOf("Show 1" to Shows.Info(1, emptyMap(), null, Shows.Ep(2, 5, today)))
+        s.details = mapOf("title:t1" to Details.parse(org.json.JSONObject("""{"id":1,"name":"Show 1","episode_run_time":[55]}"""), false, "US", "en-US"))
+        settle()
+        assertEquals(listOf("t-w-first", "t-new-1"), s.rows[1].map { it.key })
+        press(Key.DirectionRight); settle(1500)
+        assertEquals("t-new-1", s.focusAt)
+        rule.onAllNodesWithText("about 55 min per episode", substring = true).assertCountEquals(1)
+        press(Key.DirectionLeft); settle(1500)
+        rule.onAllNodesWithText("about 55 min per episode", substring = true).assertCountEquals(0)
     }
 
     @Test fun aTitleCanBeMarkedSeenAndLeavesTheRow() {

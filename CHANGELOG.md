@@ -13,7 +13,7 @@ The release workflow publishes that section as the release notes, and stops if i
 
 - One suggestion on Home. Press Right for more, Back for fewer
 - See how much is left and when you'd finish watching
-- A light outline makes the selected tile easier to spot
+- A light outline makes the selected card easier to spot
 - Usually now steps aside when there's something to resume
 - With suggestions off, Home skips the wait for posters
 

@@ -470,11 +470,30 @@ class HomeState {
     /** Only the cards in [rows] are drawn, focusable or counted as seen. */
     var browsing by mutableStateOf(false)
     var nextPick: String? = null
-    /** The next pick isn't laid out until the next frame. Keep presses that arrive in that gap. */
-    class Reveal(val key: String) {
+    /**
+     * The next pick isn't laid out until the next frame. Keep presses that arrive in that gap, but
+     * only for a moment: if the screen stops drawing in between (another app comes up, the TV
+     * sleeps), presses kept from back then must not act when it comes back.
+     */
+    class Reveal(val key: String, private val at: Long = SystemClock.uptimeMillis()) {
         val presses = ArrayList<android.view.KeyEvent>()
+        fun fresh(now: Long = SystemClock.uptimeMillis()) = now - at < REVEAL_HOLD_MS
     }
     var reveal by mutableStateOf<Reveal?>(null)
+
+    /**
+     * Back to the short row. A selection in the part that folds away goes to the featured pick,
+     * and so does the place Up from the dock comes back to.
+     */
+    fun fold() {
+        val shelf = rows.getOrNull(1).orEmpty()
+        val short = shelf.atHome()
+        val gone = shelf.drop(short.size).mapTo(HashSet()) { it.key }
+        val pick = short.lastOrNull()?.key
+        if (current in gone) pick?.let { focusNow(it) }
+        if (shelfAt in gone) shelfAt = pick
+        browsing = false
+    }
 
     /** Where you last were in the Tonight row and in the dock, for coming back to it. */
     private var shelfAt: String? = null
@@ -558,6 +577,8 @@ class HomeState {
         const val IN_VIEW = 5
         const val SEEN_DOCK = "seen.dock"
         const val SEEN_CARDS = "seen.shortRow"
+        /** Presses made while the next pick is coming are kept this long at most. */
+        const val REVEAL_HOLD_MS = 500L
         /** However long the first load takes, the placeholders go after this. */
         const val LOADING_MAX_MS = 10_000L
         const val IDLE_MS = 180_000L

@@ -112,6 +112,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -210,8 +212,13 @@ private fun handleKey(s: HomeState, act: Actions, e: KeyEvent, fm: FocusManager)
     s.lastInput = SystemClock.uptimeMillis()
     // A quick Right, OK can arrive together when Home replays the remote. Don't open the old card.
     s.reveal?.let {
-        it.presses.add(android.view.KeyEvent(e.nativeKeyEvent))
-        return true
+        if (it.fresh()) {
+            it.presses.add(android.view.KeyEvent(e.nativeKeyEvent))
+            return true
+        }
+        // The next pick never came in time. Don't hold the remote hostage: this press counts as usual.
+        HomeKey.note("the next pick took too long to appear; ${it.presses.size} key events dropped")
+        s.reveal = null
     }
     if (e.type == KeyEventType.KeyDown) s.live?.poke()
     val up = e.type == KeyEventType.KeyUp
@@ -267,10 +274,7 @@ private fun handleKey(s: HomeState, act: Actions, e: KeyEvent, fm: FocusManager)
     if (s.browsing && e.key == Key.Back && !s.allApps) {
         if (up) {
             // Keep the dock and weather selected. In the row, step back to the featured pick.
-            val shelf = s.rows.getOrNull(1).orEmpty()
-            val short = shelf.atHome()
-            if (shelf.drop(short.size).any { it.key == s.current }) short.lastOrNull()?.let { s.focusNow(it.key) }
-            s.browsing = false
+            s.fold()
             Sfx.back()
         }
         return true
@@ -409,6 +413,8 @@ private const val CARD_W = 224f
 private const val CARD_GAP = 18f
 private const val SHELF_PITCH = CARD_W + CARD_GAP
 private const val MORE_WIDTH = 128f
+/** What a screen reader says on the featured pick while more suggestions are folded away. */
+internal const val MORE_HINT = "More suggestions: press Right"
 /** How the Tonight row changes: what goes leaves first, the rest close up, then the new come in. */
 private const val LEAVE_MS = 260
 private const val MOVE_AFTER_MS = 90L
@@ -645,15 +651,29 @@ private fun Screen(s: HomeState, act: Actions) {
         focusOn(s.focusKey)
     }
 
+    // Opening the row also changes [keys] above, whose effect runs in this same frame. That one
+    // keeps whatever is selected, so it doesn't matter which goes first: this one moves on to the pick.
     val reveal = s.reveal
     LaunchedEffect(reveal) {
         if (reveal == null) return@LaunchedEffect
-        withFrameNanos { }
-        if (s.reveal !== reveal) return@LaunchedEffect
-        focusOn(reveal.key)
-        s.reveal = null
-        // The row can change while it's opening. Only replay on the pick the viewer asked for.
-        if (s.focusAt == reveal.key) reveal.presses.forEach { view.dispatchKeyEvent(it) }
+        try {
+            withFrameNanos { }
+            if (s.reveal !== reveal) return@LaunchedEffect
+            focusOn(reveal.key)
+            s.reveal = null
+            // The row can change while it's opening. Only replay on the pick the viewer asked for,
+            // and only presses that are still recent.
+            val why = when {
+                s.focusAt != reveal.key -> "the row changed while it opened"
+                !reveal.fresh() -> "the next pick took too long to appear"
+                else -> null
+            }
+            if (why == null) reveal.presses.forEach { view.dispatchKeyEvent(it) }
+            else if (reveal.presses.isNotEmpty()) HomeKey.note("${reveal.presses.size} key events not played: $why")
+        } finally {
+            // However this ends, the remote is never left waiting on it.
+            if (s.reveal === reveal) s.reveal = null
+        }
     }
 
     // Rain that's on its way shows as cloud first, drifting in from the side the weather is coming from.
@@ -730,7 +750,11 @@ private fun Screen(s: HomeState, act: Actions) {
                     // selected card's rounded corners while it fades.
                     .graphicsLayer { alpha = ui; compositingStrategy = CompositingStrategy.ModulateAlpha }
                     .rising(420f),
-                card = { c, i, place -> Tile(c, s.app(c.pkg), CARD_W, 126f, false, req(c.key), tile, step = i + 4, thumb = s.thumbs[c.key], fadeIn = s.loading, outer = place) },
+                card = { c, i, place ->
+                    // More is drawn, never selected, so the featured pick says what Right does there.
+                    val outer = if (more && i == tonight.lastIndex) place.semantics { stateDescription = MORE_HINT } else place
+                    Tile(c, s.app(c.pkg), CARD_W, 126f, false, req(c.key), tile, step = i + 4, thumb = s.thumbs[c.key], fadeIn = s.loading, outer = outer)
+                },
                 ghost = { c, thumb ->
                     Box(Modifier.fillMaxSize().clip(RoundedCornerShape(z.d(16))).background(bgFor(c, s.app(c.pkg)))) { TileContent(c, s.app(c.pkg), 126f, thumb) }
                 },
@@ -909,7 +933,8 @@ private fun Hero(hero: State<Card?>, s: HomeState, now: Long) {
             Column(if (card.notes.isNotEmpty()) Modifier.offset(y = -z.d(30)) else Modifier) {
                 Box(Modifier.height(z.d(20))) { if (card.label.isNotEmpty()) T(card.label.uppercase(), 14f, 600, .7f, .16f) }
                 Box(Modifier.height(z.d(116)).widthIn(max = z.d(1130)), contentAlignment = Alignment.CenterStart) { T(card.title, 74f, 600, spacing = -.025f) }
-                val timing = card.hideId?.let { s.details[it] }?.let { Details.onHome(it, now) }
+                // Only for titles you haven't started: a show you're midway through has its own time left.
+                val timing = card.takeIf { it.kind == Kind.TITLE }?.let(s::detailKey)?.let { s.details[it] }?.let { Details.onHome(it, now) }
                 val meta = if (timing == null) card.meta else "${card.meta} · $timing"
                 if (meta.isNotEmpty()) T(meta, 26f, 400, .86f)
                 if (card.sub.isNotEmpty()) Box(Modifier.padding(top = z.d(6))) { T(card.sub, 20f, 400, .6f) }
@@ -1125,8 +1150,10 @@ private fun Tile(
                 ) { Box(Modifier.fillMaxHeight().fillMaxWidth(p).background(Color.White)) }
             }
         }
-        // The lift alone is hard to see against a bright horizon or two similar posters.
-        if (f || moving) Box(Modifier.fillMaxSize().border(z.d(if (moving) 3 else 2), Color.White.copy(alpha = .92f), shape))
+        // In the row, the lift alone is hard to see against a bright horizon or two similar posters.
+        // The dock's tiles lift and tilt far more, and there an outline means the tile is being moved.
+        if (moving) Box(Modifier.fillMaxSize().border(z.d(3), Color.White, shape))
+        else if (f && !dock) Box(Modifier.fillMaxSize().border(z.d(2), Color.White.copy(alpha = .92f), shape))
     }
 }
 
