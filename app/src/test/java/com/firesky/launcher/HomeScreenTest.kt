@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
@@ -189,13 +190,150 @@ class HomeScreenTest {
         assertTrue(s.tonight().none { it.key == "t-resume" })
     }
 
+    private fun suggestions(count: Int = 10) {
+        s.titles = (1..count).map { Tmdb.Item(it, false, "Show $it", true, "com.netflix.ninja", "/b$it.jpg", 100.0 - it, null) }
+        s.titles.forEach { s.thumbs["t-${it.key}"] = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap() }
+        settle()
+    }
+
+    @Test fun onlyOneSuggestionUntilYouAskForMore() {
+        suggestions()
+        val row = s.tonight()
+        assertEquals(row.take(2).map { it.key }, s.rows[1].map { it.key })
+        rule.onAllNodesWithText("Show 2").assertCountEquals(0)
+        press(Key.DirectionRight)
+        assertEquals(row[1].key, s.focusAt)
+        rule.onAllNodesWithText("More").assertCountEquals(1)
+        val compact = s.shape(s.focusAt)
+        press(Key.DirectionRight)
+        assertEquals(row.map { it.key }, s.rows[1].map { it.key })
+        assertEquals(row[2].key, s.focusAt)
+        assertNotEquals(compact, s.shape(row[1].key))
+        rule.onAllNodesWithText("More").assertCountEquals(0)
+        press(Key.DirectionRight)
+        press(Key.Back); settle()
+        assertEquals(row.take(2).map { it.key }, s.rows[1].map { it.key })
+        assertEquals(row[1].key, s.focusAt)
+        press(Key.DirectionCenter)
+        assertEquals(listOf(row[1].key), opened)
+    }
+
+    @Test fun homeFoldsTheRowAndGoesBackToContinue() {
+        suggestions()
+        repeat(6) { press(Key.DirectionRight) }
+        s.home(); settle()
+        assertEquals("t-resume", s.focusAt)
+        assertEquals(2, s.rows[1].size)
+        assertTrue(s.rects.getValue("t-resume").left > 0)
+    }
+
+    @Test fun noMoreHintOrExtraStopForASinglePick() {
+        s.resume = null
+        suggestions(1)
+        press(Key.DirectionRight)
+        assertEquals("t-title:t1", s.focusAt)
+        rule.onAllNodesWithText("More").assertCountEquals(0)
+        press(Key.DirectionCenter)
+        assertEquals(listOf("t-title:t1"), opened)
+    }
+
+    @Test fun dismissingThePickLeavesItsReplacementSelected() {
+        suggestions()
+        press(Key.DirectionRight); press(Key.Menu); press(Key.DirectionCenter); settle()
+        assertEquals("t-title:t2", s.focusAt)
+        assertEquals(2, s.rows[1].size)
+        press(Key.DirectionRight)
+        assertEquals("t-title:t3", s.focusAt)
+    }
+
+    @Test fun resumeTimeFallsBackToPositionOnlyWhenDurationIsUnknown() {
+        rule.onAllNodesWithText("9 min left · ends ", substring = true).assertCountEquals(1)
+        s.resume = Resume.Info("com.netflix.ninja", 180_000, 0, System.currentTimeMillis())
+        settle()
+        rule.onAllNodesWithText("3 min in").assertCountEquals(1)
+    }
+
+    @Test fun aShowInProgressIsNotSuggestedAgainAndUsualWaits() {
+        val pkg = "com.netflix.ninja"
+        s.watching = listOf(Watching.Item(pkg, "first", "Show 1", 2, 4, null, null, 0, null,
+            13 * 60_000L, 45 * 60_000L, System.currentTimeMillis()))
+        s.shows = mapOf("Show 1" to Shows.Info(1, emptyMap(), null, null))
+        s.usual = Usage.Usual("com.hulu.plus", "Most evenings")
+        suggestions()
+        assertEquals(listOf("t-w-first", "t-title:t2"), s.rows[1].map { it.key })
+        assertTrue(s.tonight().none { it.key == "t-title:t1" })
+        rule.onAllNodesWithText("S2 E4 · 32 min left · ends ", substring = true).assertCountEquals(1)
+        s.watching = emptyList()
+        s.resume = null
+        settle()
+        assertEquals(listOf("t-usual", "t-title:t1"), s.rows[1].map { it.key })
+    }
+
+    @Test fun bothResumesStayInViewAndAreOrderedByRecency() {
+        s.apps = s.apps + app(Kodi.PKG, "Kodi", 0xFF176CA5)
+        s.kodi = Kodi.Item("Last Light", "movie", 1200.0, 4800.0, s.resume!!.savedAt + 1)
+        suggestions()
+        assertEquals(listOf("t-kodi", "t-resume", "t-title:t1"), s.rows[1].map { it.key })
+        rule.onAllNodesWithText("1 h left · ends ", substring = true).assertCountEquals(1)
+        press(Key.DirectionRight); press(Key.DirectionCenter)
+        assertEquals(listOf("t-resume"), opened)
+    }
+
+    @Test fun backFromMoreKeepsTheDockSelectionAndItsOrder() {
+        suggestions()
+        val dock = s.dock()
+        repeat(6) { press(Key.DirectionRight) }
+        press(Key.DirectionDown)
+        val selected = s.focusAt
+        assertTrue(dock.any { it.key == selected })
+        press(Key.Back); settle()
+        assertEquals(selected, s.focusAt)
+        assertEquals(dock, s.rows[0])
+        assertEquals(2, s.rows[1].size)
+        assertTrue(s.rects.getValue("t-resume").left > 0)
+    }
+
+    /** Up from the dock goes back to where you were in the row, and after folding that's the featured pick. */
+    @Test fun upAfterFoldingFromTheDockIsTheFeaturedPick() {
+        suggestions()
+        val row = s.tonight()
+        repeat(5) { press(Key.DirectionRight) }
+        assertEquals(row[5].key, s.focusAt)
+        press(Key.DirectionDown)
+        press(Key.Back); settle()
+        // Not left to whichever card is nearest, which depends on how wide the dock is.
+        assertEquals(row[1].key, s.backTo(up = true))
+        press(Key.DirectionUp)
+        assertEquals(row[1].key, s.focusAt)
+    }
+
+    @Test fun theFeaturedPickTellsAScreenReaderThereIsMore() {
+        suggestions()
+        rule.onAllNodes(hasStateDescription(MORE_HINT)).assertCountEquals(1)
+        press(Key.DirectionRight); press(Key.DirectionRight)
+        rule.onAllNodes(hasStateDescription(MORE_HINT)).assertCountEquals(0)
+    }
+
+    @Test fun aNewEpisodeSaysHowLongEpisodesRunButAShowInProgressDoesnt() {
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        s.watching = listOf(Watching.Item("com.netflix.ninja", "first", "Show 1", 2, 4, null, null, 0, null,
+            13 * 60_000L, 45 * 60_000L, System.currentTimeMillis()))
+        s.shows = mapOf("Show 1" to Shows.Info(1, emptyMap(), null, Shows.Ep(2, 5, today)))
+        s.details = mapOf("title:t1" to Details.parse(org.json.JSONObject("""{"id":1,"name":"Show 1","episode_run_time":[55]}"""), false, "US", "en-US"))
+        settle()
+        assertEquals(listOf("t-w-first", "t-new-1"), s.rows[1].map { it.key })
+        press(Key.DirectionRight); settle(1500)
+        assertEquals("t-new-1", s.focusAt)
+        rule.onAllNodesWithText("about 55 min per episode", substring = true).assertCountEquals(1)
+        press(Key.DirectionLeft); settle(1500)
+        rule.onAllNodesWithText("about 55 min per episode", substring = true).assertCountEquals(0)
+    }
+
     @Test fun aTitleCanBeMarkedSeenAndLeavesTheRow() {
         Taste.init(RuntimeEnvironment.getApplication())
         var relearned = 0
         s.relearn = { relearned++ }
-        s.titles = (1..10).map { Tmdb.Item(it, false, "Show $it", true, "com.netflix.ninja", "/b$it.jpg", 100.0 - it, null) }
-        s.titles.forEach { s.thumbs["t-${it.key}"] = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap() }
-        settle()
+        suggestions()
         val card = s.tonight().first { it.kind == Kind.TITLE }
         s.openMenu(card)
         assertEquals(listOf(MenuAct.NOT_INTERESTED, MenuAct.LIKED, MenuAct.DISLIKED), s.menu!!.items)
@@ -339,9 +477,7 @@ class HomeScreenTest {
     }
 
     @Test fun eightCardsAndTheRowSlidesToTheOneYouPick() {
-        s.titles = (1..10).map { Tmdb.Item(it, false, "Show $it", true, "com.netflix.ninja", "/b$it.jpg", 100.0 - it, null) }
-        s.titles.forEach { s.thumbs["t-${it.key}"] = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap() }
-        settle()
+        suggestions()
         val row = s.tonight()
         assertEquals(HomeState.MAX_CARDS, row.size)
         val screen = rule.onRoot().fetchSemanticsNode().size.width
@@ -363,9 +499,7 @@ class HomeScreenTest {
     }
 
     @Test fun upToTheWeatherAndBackDownIsTheCardYouLeft() {
-        s.titles = (1..10).map { Tmdb.Item(it, false, "Show $it", true, "com.netflix.ninja", "/b$it.jpg", 100.0 - it, null) }
-        s.titles.forEach { s.thumbs["t-${it.key}"] = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap() }
-        settle()
+        suggestions()
         val row = s.tonight()
         for (n in listOf(0, 2, 6)) {
             while (s.current != row[n].key) press(if (row.indexOfFirst { it.key == s.current } < n) Key.DirectionRight else Key.DirectionLeft)
@@ -377,9 +511,7 @@ class HomeScreenTest {
     }
 
     @Test fun upFromTheDockAndBackDownIsTheTileYouLeft() {
-        s.titles = (1..10).map { Tmdb.Item(it, false, "Show $it", true, "com.netflix.ninja", "/b$it.jpg", 100.0 - it, null) }
-        s.titles.forEach { s.thumbs["t-${it.key}"] = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap() }
-        settle()
+        suggestions()
         val row = s.tonight()
         repeat(3) { press(Key.DirectionRight) }
         press(Key.DirectionDown)
@@ -397,9 +529,7 @@ class HomeScreenTest {
     @Test fun cardsArrivingDontPullFocusOffTheDock() {
         press(Key.DirectionDown); press(Key.DirectionRight)
         val tile = s.dock()[1].key
-        s.titles = (1..10).map { Tmdb.Item(it, false, "Show $it", true, "com.netflix.ninja", "/b$it.jpg", 100.0 - it, null) }
-        s.titles.forEach { s.thumbs["t-${it.key}"] = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap() }
-        settle()
+        suggestions()
         press(Key.DirectionCenter)
         assertEquals(listOf(tile), opened)
     }
@@ -420,17 +550,15 @@ class HomeScreenTest {
     }
 
     @Test fun aCardThatChangesIsShownWithoutAPress() {
-        rule.onAllNodesWithText("1 min in").assertCountEquals(1)
+        rule.onAllNodesWithText("9 min left", substring = true).assertCountEquals(1)
         s.resume = Resume.Info("com.netflix.ninja", 300_000, 600_000, System.currentTimeMillis())
         settle()
-        rule.onAllNodesWithText("5 min in").assertCountEquals(1)
-        rule.onAllNodesWithText("1 min in").assertCountEquals(0)
+        rule.onAllNodesWithText("5 min left", substring = true).assertCountEquals(1)
+        rule.onAllNodesWithText("9 min left", substring = true).assertCountEquals(0)
     }
 
     @Test fun pastTheEndOfTheDockGoesNowhere() {
-        s.titles = (1..10).map { Tmdb.Item(it, false, "Show $it", true, "com.netflix.ninja", "/b$it.jpg", 100.0 - it, null) }
-        s.titles.forEach { s.thumbs["t-${it.key}"] = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap() }
-        settle()
+        suggestions()
         press(Key.DirectionDown)
         // Three more than it takes to reach All apps, the last tile.
         repeat(s.dock().size + 2) { press(Key.DirectionRight) }

@@ -5,14 +5,18 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 /**
  * Presses made on the picture of the home screen are handed to the real one as key events through
@@ -45,15 +49,49 @@ class PlayedKeysTest {
         for ((code, action) in keys) rule.activity.dispatchKeyEvent(KeyEvent(t, t, action, code, 0))
     }
 
-    @Test fun playedPressesMoveAndOpenLikeTheRemote() {
-        val dock = s.dock().map { it.key }
-        assertEquals(dock[0], s.focusAt)
+    private fun rightTwiceThenOk() {
         val typed = TypeAhead()
         for (k in listOf(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER)) {
             typed.keep(k, KeyEvent.ACTION_DOWN, 0); typed.keep(k, KeyEvent.ACTION_UP, 0)
         }
         play(typed.take())
         rule.mainClock.advanceTimeBy(120)
+    }
+
+    /** A whole sequence can arrive in one frame, before the rest of the row has been laid out. */
+    @Test fun playedPressesCanCrossMoreAndOpenTheRightTitle() {
+        s.titles = (1..4).map { Tmdb.Item(it, false, "Show $it", true, s.apps.first().pkg, "/b$it.jpg", 10.0 - it, null) }
+        val art = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
+        s.titles.forEach { s.thumbs["t-${it.key}"] = art }
+        rule.mainClock.advanceTimeBy(700)
+        assertEquals("t-title:t1", s.focusAt)
+        rightTwiceThenOk()
+        assertEquals(listOf("t-title:t3"), opened)
+    }
+
+    /**
+     * If the screen stops drawing between Right and the next pick appearing (another app comes up,
+     * the TV sleeps), an OK kept from back then must not open a title by itself later.
+     */
+    @Test fun pressesKeptThroughAStallAreNotPlayedLate() {
+        s.titles = (1..4).map { Tmdb.Item(it, false, "Show $it", true, s.apps.first().pkg, "/b$it.jpg", 10.0 - it, null) }
+        val art = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
+        s.titles.forEach { s.thumbs["t-${it.key}"] = art }
+        rule.mainClock.advanceTimeBy(700)
+        assertEquals("t-title:t1", s.focusAt)
+        play(listOf(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER).flatMap { listOf(it to KeyEvent.ACTION_DOWN, it to KeyEvent.ACTION_UP) })
+        ShadowSystemClock.advanceBy(Duration.ofMillis(HomeState.REVEAL_HOLD_MS + 100))
+        rule.mainClock.advanceTimeBy(120)
+        // The row still opens on the pick that was asked for; the old OK is dropped, and the remote is free.
+        assertEquals("t-title:t2", s.focusAt)
+        assertEquals(emptyList<String>(), opened)
+        assertNull(s.reveal)
+    }
+
+    @Test fun playedPressesMoveAndOpenLikeTheRemote() {
+        val dock = s.dock().map { it.key }
+        assertEquals(dock[0], s.focusAt)
+        rightTwiceThenOk()
         assertEquals(dock[2], s.focusAt)
         assertEquals(listOf(dock[2]), opened)
     }

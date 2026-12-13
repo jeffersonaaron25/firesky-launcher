@@ -67,17 +67,18 @@ class DockTest {
     @Test fun placeholdersMatchWhatWasThereLastTime() {
         assertTrue(s.loading)
         assertEquals(7, s.expectDock)
-        assertEquals(5, s.expectCards)
+        assertEquals(2, s.expectCards)
         s.apps = listOf("com.netflix.ninja", "com.hulu.plus", "com.amazon.firebat").map { AppEntry(it, it, android.content.Intent(), null, null, androidx.compose.ui.graphics.Color.Gray) }
         // Fewer cards than last time: the placeholders wait for the rest, until it's been long enough.
         s.loaded()
         if (s.tonight().size < s.expectCards) { assertTrue(s.loading); s.loaded(force = true) }
         assertFalse(s.loading)
         assertEquals(s.dock().count { it.kind == Kind.APP }, s.expectDock)
-        assertTrue(s.expectCards in 1..HomeState.MAX_CARDS)
+        assertEquals(0, s.expectCards)
         // A later start, in a new state, expects the same.
         val again = HomeState()
         assertEquals(s.expectDock, again.expectDock)
+        assertEquals(0, again.expectCards)
     }
 
     /** Off holds even for a PlayStation kept in the dock at a set port. */

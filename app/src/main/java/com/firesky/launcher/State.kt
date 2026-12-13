@@ -46,6 +46,12 @@ data class Card(
     val why: String = "",
 )
 
+/** The first suggestion ends the short row. New episodes and everything you're midway through stay. */
+internal fun List<Card>.atHome(): List<Card> {
+    val pick = indexOfFirst { it.hideId?.startsWith("title:") == true }
+    return if (pick < 0 || pick == lastIndex) this else subList(0, pick + 1)
+}
+
 enum class MenuAct(val label: String) {
     MOVE("Move"), HIDE("Hide"), HIDE_CARD("Hide this"), RESET("Reset the dock"), AMAZON("Amazon home"), FIRESKY("FireSky settings"),
     ADD_DOCK("Add to dock"), UNDOCK("Remove from dock"), HIDE_APP("Hide from All apps"), DETAILS("Details"),
@@ -120,7 +126,7 @@ class HomeState {
     var loading by mutableStateOf(true)
     /** How many apps the dock and cards the row had when last filled in, so the placeholders match. */
     val expectDock get() = Prefs.chosen(SEEN_DOCK).toIntOrNull()?.coerceIn(1, 12) ?: 7
-    val expectCards get() = Prefs.chosen(SEEN_CARDS).toIntOrNull()?.coerceIn(1, MAX_CARDS) ?: 5
+    val expectCards get() = Prefs.chosen(SEEN_CARDS).toIntOrNull()?.coerceIn(0, MAX_CARDS) ?: 2
 
     /** The first load has finished, though cards may still be waiting for their pictures. */
     var loadDone = false
@@ -133,10 +139,11 @@ class HomeState {
     fun loaded(force: Boolean = false) {
         if (!loading) return
         loadDone = true
-        if (!force && tonight().size < expectCards) return
+        val count = tonight().atHome().size
+        if (!force && count < expectCards) return
         loading = false
         dock().count { it.kind == Kind.APP }.takeIf { it > 0 }?.let { Prefs.set(SEEN_DOCK, it.toString()) }
-        tonight().size.takeIf { it > 0 }?.let { Prefs.set(SEEN_CARDS, it.toString()) }
+        Prefs.set(SEEN_CARDS, count.toString())
     }
     /** A newer release, downloaded and waiting for you to say install. */
     var update by mutableStateOf<Updater.Ready?>(null)
@@ -258,17 +265,19 @@ class HomeState {
         }
         val r = resume
         val k = kodi
+        val now = System.currentTimeMillis()
         // Kodi's own record knows the title; it replaces a bare Kodi resume.
         val kodiCard = k?.let { app(Kodi.PKG) }?.let { a ->
-            Card("t-kodi", Kind.KODI, a.pkg, "Continue", k.title, k.left, hues["t-kodi"] ?: a.hue, progress = k.progress, hideId = "kodi:${k.path}")
+            val left = ((k.totalS - k.positionS) * 1000).toLong()
+            Card("t-kodi", Kind.KODI, a.pkg, "Continue", k.title, Fmt.carryOn(now, left) ?: a.label,
+                hues["t-kodi"] ?: a.hue, progress = k.progress, hideId = "kodi:${k.path}")
         }
-        val now = System.currentTimeMillis()
         val named = watching.mapNotNull { w ->
             app(w.pkg)?.let { a ->
                 // When it ends if you carry on now, and, from TMDB, what's left of the season and what's coming.
                 val left = if (w.durationMs > 0) w.durationMs - w.progressMs else 0L
-                val ep = if (w.season != null && w.episode != null) "S${w.season} E${w.episode}" else null
-                val meta = listOfNotNull(ep, if (left > 60_000) Shows.endsAt(now, left) else null).joinToString(" · ").ifEmpty { a.label }
+                val meta = listOfNotNull(w.meta.ifEmpty { null }, if (left > 60_000) Shows.endsAt(now, left) else null)
+                    .joinToString(" · ").ifEmpty { a.label }
                 val info = shows[w.title]
                 val name = info?.name?.ifBlank { null } ?: w.title
                 val sub = if (info != null && w.season != null && w.episode != null) listOfNotNull(Shows.rest(info, w.season, w.episode), Shows.coming(info, w.season)).joinToString(" · ") else ""
@@ -290,15 +299,18 @@ class HomeState {
         val resumeCard = r?.takeIf { !(it.pkg == Kodi.PKG && kodiCard != null) }
             ?.takeIf { named.none { (w, _) -> w.pkg == r.pkg && w.watchedAt > r.savedAt - CAUGHT_UP_MS } }
             ?.let { app(it.pkg) }?.let { a ->
-                Card("t-resume", Kind.RESUME, a.pkg, "Resume", a.label, Fmt.position(r.positionMs), a.hue, progress = r.progress, hideId = "resume:${a.pkg}:${r.savedAt}")
+                val meta = Fmt.carryOn(now, r.durationMs - r.positionMs) ?: Fmt.position(r.positionMs)
+                Card("t-resume", Kind.RESUME, a.pkg, "Resume", a.label, meta, a.hue, progress = r.progress, hideId = "resume:${a.pkg}:${r.savedAt}")
             }
         // Whichever was watched most recently comes first.
-        val going = listOfNotNull(kodiCard?.let { c -> k?.let { c to it.playedAt } }, resumeCard?.let { c -> r?.let { c to it.savedAt } }) +
+        val going = listOfNotNull(kodiCard?.let { it to k.playedAt }, resumeCard?.let { it to r.savedAt }) +
             named.map { (w, c) -> c to w.watchedAt }
-        out += going.sortedByDescending { it.second }.map { it.first }
-        out += fresh
-        usual?.let { u ->
-            if (u.pkg != r?.pkg && going.none { it.first.pkg == u.pkg }) app(u.pkg)?.let { a ->
+        val continuing = going.filter { it.first.hideId !in hiddenCards }
+        out += continuing.sortedByDescending { it.second }.map { it.first }
+        out += fresh.distinctBy { it.key }
+        // A habitual app is a fallback when there's nothing to carry on with.
+        if (continuing.isEmpty()) usual?.takeIf { u -> going.none { it.first.pkg == u.pkg } }?.let { u ->
+            app(u.pkg)?.let { a ->
                 out += Card("t-usual", Kind.USUAL, a.pkg, "Usually now", a.label, u.whenText, a.hue, hideId = "usual:${a.pkg}")
             }
         }
@@ -306,8 +318,10 @@ class HomeState {
         val room = (MAX_CARDS - mine.size).coerceAtLeast(0)
         // Picks from what you watch fill the room first, each with its reason; the day's New and
         // Trending fill whatever is left, as before anything has been learned.
-        val gone = hiddenCards + saidCards
-        val skip = skipCards()
+        // A show in Continue or New episode doesn't need a second introduction as a pick.
+        val onScreen = mine.mapNotNullTo(HashSet()) { detailKey(it) }
+        val gone = hiddenCards + saidCards + onScreen
+        val skip = gone + Passed.resting()
         val chosen = pool?.let { p -> Picks.row(p, sky(), room, skip, { app(it.pkg) != null && "t-${it.key}" in thumbs }, week()) }.orEmpty()
         val picked = chosen.map { p ->
             val a = app(p.cand.pkg)!!
@@ -335,7 +349,7 @@ class HomeState {
      * can step aside. The first few are in view as the row sits; further along, the one selected.
      */
     fun glance() {
-        if (idle || allApps || panel || settings || detail != null || menu != null) return
+        if (idle || brief != null || allApps || panel || settings || guide || detail != null || menu != null) return
         val row = rows.getOrNull(1) ?: return
         val looked = row.take(IN_VIEW) + row.filter { it.key == current }
         Passed.seen(looked.mapNotNullTo(LinkedHashSet()) { c -> c.hideId?.takeIf { it.startsWith("title:") } })
@@ -453,6 +467,34 @@ class HomeState {
     var focusAt: String? = null
     /** The dock and the Tonight row as they're shown, so the key handler needn't work them out on every press. */
     var rows: List<List<Card>> = emptyList()
+    /** Only the cards in [rows] are drawn, focusable or counted as seen. */
+    var browsing by mutableStateOf(false)
+    var nextPick: String? = null
+    /**
+     * The next pick isn't laid out until the next frame. Keep presses that arrive in that gap, but
+     * only for a moment: if the screen stops drawing in between (another app comes up, the TV
+     * sleeps), presses kept from back then must not act when it comes back.
+     */
+    class Reveal(val key: String, private val at: Long = SystemClock.uptimeMillis()) {
+        val presses = ArrayList<android.view.KeyEvent>()
+        fun fresh(now: Long = SystemClock.uptimeMillis()) = now - at < REVEAL_HOLD_MS
+    }
+    var reveal by mutableStateOf<Reveal?>(null)
+
+    /**
+     * Back to the short row. A selection in the part that folds away goes to the featured pick,
+     * and so does the place Up from the dock comes back to.
+     */
+    fun fold() {
+        val shelf = rows.getOrNull(1).orEmpty()
+        val short = shelf.atHome()
+        val gone = shelf.drop(short.size).mapTo(HashSet()) { it.key }
+        val pick = short.lastOrNull()?.key
+        if (current in gone) pick?.let { focusNow(it) }
+        if (shelfAt in gone) shelfAt = pick
+        browsing = false
+    }
+
     /** Where you last were in the Tonight row and in the dock, for coming back to it. */
     private var shelfAt: String? = null
     private var dockAt: String? = null
@@ -481,6 +523,8 @@ class HomeState {
     }
 
     fun home() {
+        reveal = null
+        browsing = false
         allApps = false
         idle = false
         panel = false
@@ -513,7 +557,7 @@ class HomeState {
 
     /** The tiles on screen in order, and the one selected: what a picture of the home screen shows. */
     fun shape(selected: String?): String =
-        (if (wx != null) "wx," else "") + tonight().joinToString(",") { it.key } + "|" + dock().joinToString(",") { it.key } + ">" + selected
+        (if (wx != null) "wx," else "") + (if (browsing) "more," else "") + tonight().joinToString(",") { it.key } + "|" + dock().joinToString(",") { it.key } + ">" + selected
 
     fun idleDue(now: Long = SystemClock.uptimeMillis()) =
         shown && !idle && !allApps && !panel && detail == null && menu == null && moving == null && now - lastInput > IDLE_MS
@@ -532,7 +576,9 @@ class HomeState {
         /** Cards of the row in view before it moves along. */
         const val IN_VIEW = 5
         const val SEEN_DOCK = "seen.dock"
-        const val SEEN_CARDS = "seen.cards"
+        const val SEEN_CARDS = "seen.shortRow"
+        /** Presses made while the next pick is coming are kept this long at most. */
+        const val REVEAL_HOLD_MS = 500L
         /** However long the first load takes, the placeholders go after this. */
         const val LOADING_MAX_MS = 10_000L
         const val IDLE_MS = 180_000L
@@ -564,6 +610,13 @@ private class Layout(ctx: Context) {
 }
 
 object Fmt {
+    /** When the player knows the duration, show how much time to set aside. */
+    fun carryOn(now: Long, leftMs: Long): String? {
+        if (leftMs <= 0) return null
+        val left = Watching.left(leftMs)
+        return if (leftMs <= 60_000) left else "$left · ${Shows.endsAt(now, leftMs)}"
+    }
+
     fun position(ms: Long): String {
         val m = ms / 60_000
         return if (m < 60) "$m min in" else "${m / 60} h ${m % 60} min in"

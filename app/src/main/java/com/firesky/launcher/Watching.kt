@@ -49,9 +49,13 @@ object Watching {
         fun linkAt(now: Long): String? = if (link != null && now < linkUntil) link else page
     }
 
-    private fun left(ms: Long): String {
+    internal fun left(ms: Long): String {
         val m = (ms / 60_000).coerceAtLeast(1)
-        return if (m < 60) "$m min left" else "${m / 60} h ${m % 60} min left"
+        return when {
+            m < 60 -> "$m min left"
+            m % 60 == 0L -> "${m / 60} h left"
+            else -> "${m / 60} h ${m % 60} min left"
+        }
     }
 
     /**

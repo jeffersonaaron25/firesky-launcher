@@ -12,6 +12,8 @@ import java.util.Locale
  */
 object Details {
     private const val MAX_AGE_MS = 7 * 86_400_000L
+    /** TMDB's word for a show that won't have any more episodes. */
+    private val OVER = setOf("Ended", "Canceled")
     /** Kept on the TV at most. The oldest go first. */
     private const val KEEP = 60
 
@@ -129,7 +131,12 @@ object Details {
             names(credits?.optJSONArray("cast"), 3),
             when { movie && directors.isNotEmpty() -> "Directed by ${and(directors)}"; !movie && creators.isNotEmpty() -> "Created by ${and(creators)}"; else -> "" },
             trailer(j.optJSONObject("videos")?.optJSONArray("results"), language),
-            if (movie) j.optInt("runtime") else j.optJSONArray("episode_run_time")?.optInt(0)?.takeIf { it > 0 } ?: j.optJSONObject("last_episode_to_air")?.optInt("runtime") ?: 0,
+            // A show's episodes: how long TMDB says they run, or else how long the latest one ran,
+            // unless that was the last of all. A series finale can run twice as long as the rest; a
+            // season's finale, for a show between seasons, is usually much like its other episodes.
+            if (movie) j.optInt("runtime") else j.optJSONArray("episode_run_time")?.optInt(0)?.takeIf { it > 0 }
+                ?: j.optJSONObject("last_episode_to_air")?.takeIf { !(it.optString("episode_type") == "finale" && j.optString("status") in OVER) }
+                    ?.optInt("runtime") ?: 0,
             j.optJSONObject("keywords")?.let { k -> names(k.optJSONArray("keywords") ?: k.optJSONArray("results"), 40) }.orEmpty(),
             logo(j.optJSONObject("images")?.optJSONArray("logos"), language),
         )
@@ -151,6 +158,13 @@ object Details {
         return if (i.movie) "${i.length} · $ends if you start now" else "Episodes about ${i.minutes} min · the first $ends"
     }
 
+    /** Beside the app on Home. A show's typical runtime is only an estimate for any one episode. */
+    fun onHome(i: Info, now: Long): String? = when {
+        i.minutes <= 0 -> null
+        !i.movie -> "about ${i.minutes} min per episode"
+        else -> "${i.length} · ${Shows.endsAt(now, i.minutes * 60_000L)}"
+    }
+
     /** "8.5". Null until enough people have voted for the number to mean something. */
     fun score(i: Info): String? = if (i.votes < 20 || i.score <= 0) null else "%.1f".format(Locale.US, i.score)
 
@@ -169,7 +183,13 @@ object Details {
         .put("title", i.title).put("overview", i.overview).put("years", i.years).put("rated", i.rated).put("length", i.length)
         .put("genres", JSONArray(i.genres)).put("score", i.score).put("votes", i.votes).put("cast", JSONArray(i.cast))
         .put("by", i.by).put("trailer", i.trailer ?: "").put("minutes", i.minutes)
-        .put("kw", JSONArray(i.keywords)).put("logo", i.logo ?: "")
+        .put("kw", JSONArray(i.keywords)).put("logo", i.logo ?: "").put("v", FORMAT)
+
+    /**
+     * Raised when what's kept is read differently, so older answers are asked for again.
+     * 3: a series finale's length no longer stands for a show's episodes.
+     */
+    private const val FORMAT = 3
 
     private fun strings(a: JSONArray?) = List(a?.length() ?: 0) { a!!.getString(it) }
 
@@ -185,10 +205,10 @@ object Details {
         all(ctx).optJSONObject(key)?.let { runCatching { fromJson(key, it) }.getOrNull() }
     }
 
-    /** Kept recently, and since keywords and lettering were asked for too. */
-    private fun fresh(ctx: Context, key: String) = synchronized(this) {
+    /** Kept recently, and read the way it is now (which includes keywords and lettering). */
+    internal fun fresh(ctx: Context, key: String) = synchronized(this) {
         val o = all(ctx).optJSONObject(key)
-        o != null && o.has("kw") && System.currentTimeMillis() - o.optLong("at") < MAX_AGE_MS
+        o != null && o.optInt("v") >= FORMAT && System.currentTimeMillis() - o.optLong("at") < MAX_AGE_MS
     }
 
     internal fun keep(ctx: Context, i: Info) = synchronized(this) {

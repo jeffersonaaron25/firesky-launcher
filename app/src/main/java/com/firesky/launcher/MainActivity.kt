@@ -163,7 +163,10 @@ class MainActivity : ComponentActivity(), Actions {
                 refresh()
                 ready()
                 loadTitles()
-            } finally { s.loaded() }
+            } finally {
+                // Without title suggestions there are no more posters to wait for.
+                s.loaded(force = !Tmdb.on)
+            }
         }
         lifecycleScope.launch { delay(HomeState.LOADING_MAX_MS); s.loaded(force = true) }
         // While the home screen is showing, keep the weather fresh and notice the PS5 turning on.
