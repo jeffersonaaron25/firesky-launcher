@@ -9,13 +9,14 @@ put on a TV between releases (1.2.1, 1.2.2), which the next release always repla
 Before tagging a release, rename **Unreleased** to its version and date, like `## 1.2.0 - 2026-11-20`.
 The release workflow publishes that section as the release notes, and stops if it has none.
 
-## Unreleased
+## 1.8.0 - 2026-12-13
 
 - One suggestion on Home. Press Right for more, Back for fewer
 - See how much is left and when you'd finish watching
 - A light outline makes the selected card easier to spot
 - Usually now steps aside when there's something to resume
 - With suggestions off, Home skips the wait for posters
+- A show's episode length no longer counts its series finale
 
 ## 1.7.0 - 2026-11-21
 
