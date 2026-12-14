@@ -682,12 +682,10 @@ class MainActivity : ComponentActivity(), Actions {
 
     override fun open(c: Card) {
         when (c.kind) {
-            // Kodi plays a path handed to it, and offers to resume from its bookmark.
-            Kind.KODI -> leave(c) { view(s.kodi?.path, Kodi.PKG) || launch(Kodi.PKG) }
-            // Straight to the show where the service's own ID is known, otherwise the app.
-            Kind.TITLE -> { Passed.opened(c.hideId); leave(c) { view(c.link, c.pkg) || launch(c.pkg) } }
-            // A named card goes to the show itself; a bare one just opens the app.
-            Kind.RESUME -> leave(c) { view(s.linkFor(c), c.pkg) || launch(c.pkg) }
+            Kind.KODI, Kind.TITLE, Kind.RESUME -> {
+                if (c.kind == Kind.TITLE) Passed.opened(c.hideId)
+                leave(c) { s.playback(c).open({ view(it, c.pkg) }, { launch(c.pkg) }) }
+            }
             Kind.APP, Kind.USUAL -> leave(c) { launch(c.pkg) }
             Kind.PS5 -> leave(c) { Input.switchTo(this, c.port) }
             Kind.SETTINGS -> if (!HomeKey.openSettings(this)) s.toast = "Couldn't open settings"

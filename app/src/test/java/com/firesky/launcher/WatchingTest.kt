@@ -147,7 +147,36 @@ class WatchingTest {
     @Test fun okOnTheNamedCardGoesToTheShow() {
         val s = state(resumeAt = null)
         val c = s.tonight().first()
-        assertEquals(link1.takeIf { System.currentTimeMillis() < 1794250000000 - 600_000 } ?: "https://www.netflix.com/title/10000001", s.linkFor(c))
+        assertEquals(link1, s.playback(c, 1794250000000 - 600_001).link)
+        assertEquals("https://www.netflix.com/title/10000001", s.playback(c, 1794250000000 - 600_000).link)
+    }
+
+    @Test fun whenTheAppDeclinesItsContinueLinkTryTheTitleBeforeTheApp() {
+        val s = state(resumeAt = null)
+        val card = s.tonight().first()
+        val page = "https://www.netflix.com/title/10000001"
+        val attempts = mutableListOf<String>()
+        fun open(at: Long, accepts: String?): Boolean {
+            attempts.clear()
+            return s.playback(card, at).open({ attempts += it; it == accepts }, { attempts += "app"; false })
+        }
+        val before = 1794160000000L
+        assertTrue(open(before, link1))
+        assertEquals(listOf(link1), attempts)
+        assertTrue(open(before, page))
+        assertEquals(listOf(link1, page), attempts)
+        assertFalse(open(before, null))
+        assertEquals(listOf(link1, page, "app"), attempts)
+        assertFalse(open(1794250000000L, null))
+        assertEquals(listOf(page, "app"), attempts)
+    }
+
+    @Test fun anEpisodeWithNoProgressDoesntOfferToResume() {
+        val s = state(resumeAt = null)
+        val card = s.tonight().first()
+        val target = s.playback(card, 1794160000000)
+        assertEquals(link1, target.link)
+        assertEquals("View on Netflix", target.label("Netflix"))
     }
 
     @Test fun aWakeIsHandledOnce() {

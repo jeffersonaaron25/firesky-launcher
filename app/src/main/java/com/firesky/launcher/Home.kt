@@ -250,7 +250,7 @@ private fun handleKey(s: HomeState, act: Actions, e: KeyEvent, fm: FocusManager)
         return true
     }
     // The app you picked is still opening, so another OK would open it twice.
-    if (isOk(e) && SystemClock.uptimeMillis() < s.openingUntil) return true
+    if (isOk(e) && s.launchPending) return true
     // The QR pages close with Back (or OK); under them, FireSky's settings have keys of their own.
     if (s.phoneUrl != null || s.guide) {
         if (up && (e.key == Key.Back || e.key == Key.Menu || isOk(e))) { if (s.phoneUrl != null) act.phone(false); s.guide = false; Sfx.back() }
@@ -641,7 +641,8 @@ private fun Screen(s: HomeState, act: Actions) {
     // Otherwise focus stays where you left it, unless that tile has gone. Closing All apps goes
     // back to the tile that opened it: whatever caught focus as it closed doesn't count.
     val keys = (listOfNotNull(wx) + tonight + dock).map { it.key }
-    var beforeAll by remember { mutableStateOf<String?>(null) }
+    // Back restores the opener. Home and wake discard it along with the old scroll position.
+    var beforeAll by remember(s.homeTick) { mutableStateOf<String?>(null) }
     LaunchedEffect(s.allApps) { if (s.allApps) beforeAll = focused.value }
     LaunchedEffect(keys, s.allApps) {
         if (s.allApps || firstKey == null) return@LaunchedEffect
@@ -919,6 +920,20 @@ private fun Wallpaper(key: String, colour: State<Color?>, dim: Float, motion: Bo
 
 /* ---------- hero, status, toast ---------- */
 
+/** Home and the title page describe the same handoff. Only a temporary link needs a timer. */
+@Composable
+internal fun HomeState.playbackLabel(c: Card): String {
+    val service = app(c.pkg)?.label ?: "app"
+    val until = if (c.kind == Kind.RESUME) watchingFor(c)?.linkUntil else null
+    if (until == null || until == Long.MAX_VALUE) return playback(c).label(service)
+    var now by remember(until, backTick) { mutableStateOf(System.currentTimeMillis()) }
+    if (now < until) LaunchedEffect(until, backTick) {
+        delay(until - now)
+        now = until
+    }
+    return playback(c, now).label(service)
+}
+
 @Composable
 private fun Hero(hero: State<Card?>, s: HomeState, now: Long, motion: Boolean) {
     val z = LocalDz.current
@@ -937,18 +952,30 @@ private fun Hero(hero: State<Card?>, s: HomeState, now: Long, motion: Boolean) {
                 val moving = s.moving != null && card.dockId == s.moving
                 val label = if (moving) "Move tile" else card.label
                 Row(Modifier.height(z.d(24)), verticalAlignment = Alignment.CenterVertically) {
-                    if (card.progress != null) {
-                        Canvas(Modifier.size(z.d(14), z.d(16))) {
-                            drawPath(Path().apply { moveTo(0f, 0f); lineTo(size.width, center.y); lineTo(0f, size.height); close() }, Color.White)
-                        }
-                        Spacer(Modifier.width(z.d(12)))
-                    }
                     if (label.isNotEmpty()) T(label.uppercase(), 16f, 600, .9f, .14f)
+                    // A faded Home still has semantics. Only announce OK while it acts on this card.
+                    val onHome = s.plain && s.brief == null && !s.settings && !s.guide && s.phoneUrl == null
+                    if (onHome && (card.kind == Kind.TITLE || card.continuing)) {
+                        Spacer(Modifier.width(z.d(20)))
+                        Box(
+                            Modifier.border(z.d(1.3f), Color.White.copy(alpha = .8f), RoundedCornerShape(z.d(6)))
+                                .padding(horizontal = z.d(6), vertical = z.d(1)),
+                        ) {
+                            T("OK", 14f, 600)
+                        }
+                        Spacer(Modifier.width(z.d(8)))
+                        T(s.playbackLabel(card), 18f, 500, .94f)
+                    }
                 }
                 Box(Modifier.height(z.d(108)).widthIn(max = z.d(1130)), contentAlignment = Alignment.CenterStart) { T(card.title, 72f, 600, spacing = -.03f) }
                 // Only for titles you haven't started: a show you're midway through has its own time left.
                 val timing = card.takeIf { it.kind == Kind.TITLE }?.let(s::detailKey)?.let { s.details[it] }?.let { Details.onHome(it, now) }
-                val meta = if (timing == null) card.meta else "${card.meta} · $timing"
+                // The service is already named beside OK. Keep the space below for viewing time.
+                val meta = when {
+                    timing == null -> card.meta
+                    card.meta.isEmpty() -> timing
+                    else -> "${card.meta} · $timing"
+                }
                 if (moving) T("Left or Right to move · OK to finish", 25f, 500)
                 else if (meta.isNotEmpty()) T(meta, 26f, 400, .94f)
                 if (card.sub.isNotEmpty()) Box(Modifier.padding(top = z.d(6))) { T(card.sub, 21f, 400, .82f) }

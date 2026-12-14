@@ -52,6 +52,22 @@ internal fun List<Card>.atHome(): List<Card> {
     return if (pick < 0 || pick == lastIndex) this else subList(0, pick + 1)
 }
 
+/** The music card also uses RESUME, but its media keys belong to the music app. */
+internal val Card.continuing get() = (kind == Kind.RESUME || kind == Kind.KODI) && key != HomeState.MUSIC_CARD
+
+/** The best link the service offers right now, and the title page if it has one. */
+internal class Playback(val link: String?, private val page: String?, private val inProgress: Boolean) {
+    fun label(app: String) = when {
+        link == null -> "Open $app"
+        inProgress && link != page -> "Resume on $app"
+        else -> "View on $app"
+    }
+
+    // A provider can decline even a fresh link. Try the title before falling back to the app.
+    fun open(view: (String) -> Boolean, launch: () -> Boolean): Boolean =
+        (link != null && view(link)) || (page != null && page != link && view(page)) || launch()
+}
+
 enum class MenuAct(val label: String) {
     MOVE("Move"), HIDE("Hide"), HIDE_CARD("Hide this"), RESET("Reset the dock"), AMAZON("Amazon home"), FIRESKY("FireSky settings"),
     ADD_DOCK("Add to dock"), UNDOCK("Remove from dock"), HIDE_APP("Hide from All apps"), DETAILS("Details"),
@@ -101,8 +117,9 @@ class HomeState {
     @Volatile var shown = false
     /** Counts each return to the home screen, so the clock and anything timed are right the moment you're back. */
     var backTick by mutableIntStateOf(0)
-    /** Until then OK is ignored: an app is opening, and a second press would open it again. */
+    /** Until then OK and Play are ignored: an app is opening, and a second press would open it again. */
     @Volatile var openingUntil = 0L
+    val launchPending get() = SystemClock.uptimeMillis() < openingUntil
 
     var panel by mutableStateOf(false)
     /** The day's brief, while it's up in place of the cards on the first wake of the day. */
@@ -269,15 +286,15 @@ class HomeState {
         // Kodi's own record knows the title; it replaces a bare Kodi resume.
         val kodiCard = k?.let { app(Kodi.PKG) }?.let { a ->
             val left = ((k.totalS - k.positionS) * 1000).toLong()
-            Card("t-kodi", Kind.KODI, a.pkg, "Continue", k.title, Fmt.carryOn(now, left) ?: a.label,
-                hues["t-kodi"] ?: a.hue, progress = k.progress, hideId = "kodi:${k.path}")
+            Card("t-kodi", Kind.KODI, a.pkg, "Continue", k.title, Fmt.carryOn(now, left).orEmpty(),
+                hues["t-kodi"] ?: a.hue, progress = k.progress, hideId = "kodi:${k.path}", link = k.path)
         }
         val named = watching.mapNotNull { w ->
             app(w.pkg)?.let { a ->
                 // When it ends if you carry on now, and, from TMDB, what's left of the season and what's coming.
                 val left = if (w.durationMs > 0) w.durationMs - w.progressMs else 0L
                 val meta = listOfNotNull(w.meta.ifEmpty { null }, if (left > 60_000) Shows.endsAt(now, left) else null)
-                    .joinToString(" · ").ifEmpty { a.label }
+                    .joinToString(" · ")
                 val info = shows[w.title]
                 val name = info?.name?.ifBlank { null } ?: w.title
                 val sub = if (info != null && w.season != null && w.episode != null) listOfNotNull(Shows.rest(info, w.season, w.episode), Shows.coming(info, w.season)).joinToString(" · ") else ""
@@ -325,7 +342,7 @@ class HomeState {
         val chosen = pool?.let { p -> Picks.row(p, sky(), room, skip, { app(it.pkg) != null && "t-${it.key}" in thumbs }, week()) }.orEmpty()
         val picked = chosen.map { p ->
             val a = app(p.cand.pkg)!!
-            Card("t-${p.cand.key}", Kind.TITLE, p.cand.pkg, p.tag, p.cand.title, a.label, hues["t-${p.cand.key}"] ?: a.hue, hideId = p.cand.key, link = p.cand.link, why = p.why)
+            Card("t-${p.cand.key}", Kind.TITLE, p.cand.pkg, p.tag, p.cand.title, "", hues["t-${p.cand.key}"] ?: a.hue, hideId = p.cand.key, link = p.cand.link, why = p.why)
         }
         val taken = chosen.mapTo(HashSet()) { it.cand.key }
         val usable = titles.filter { app(it.pkg) != null && "t-${it.key}" in thumbs && it.key !in taken }
@@ -337,7 +354,7 @@ class HomeState {
         }
         return mine + picked + feed.map { t ->
             val a = app(t.pkg)!!
-            Card("t-${t.key}", Kind.TITLE, t.pkg, if (t.isNew) "New" else "Trending", t.title, a.label, hues["t-${t.key}"] ?: a.hue, hideId = t.key, link = t.link)
+            Card("t-${t.key}", Kind.TITLE, t.pkg, if (t.isNew) "New" else "Trending", t.title, "", hues["t-${t.key}"] ?: a.hue, hideId = t.key, link = t.link)
         }
     }
 
@@ -381,15 +398,25 @@ class HomeState {
         return ids.filter { it !in hidden }.map(cards::getValue)
     }
 
-    /** Where OK on a card goes: a named one's own link, worked out now because it expires. */
-    fun linkFor(c: Card): String? = watching.firstOrNull { it.key == c.key }?.linkAt(System.currentTimeMillis()) ?: c.link
+    internal fun watchingFor(c: Card) = watching.firstOrNull { it.pkg == c.pkg && it.key == c.key }
+
+    /** Look up the link again on OK. It can expire or be renewed while the card is on screen. */
+    internal fun playback(c: Card, now: Long = System.currentTimeMillis()): Playback = when (c.kind) {
+        Kind.RESUME -> {
+            val item = watchingFor(c)
+            val started = item != null && item.progressMs > 0 && (item.durationMs <= 0 || item.progressMs < item.durationMs)
+            Playback(item?.linkAt(now), item?.page, inProgress = started)
+        }
+        Kind.KODI -> Playback(c.link, null, inProgress = c.progress != null && c.progress > 0f && c.progress < 1f)
+        else -> Playback(c.link, c.link, inProgress = false)
+    }
 
     /** Which title a card is about, for its page: a New or Trending card's own, or the show you're partway through. */
     fun detailKey(c: Card): String? = when {
         c.key.startsWith("t-title:") -> c.key.removePrefix("t-")
         c.key.startsWith("t-new-") -> c.key.removePrefix("t-new-").toIntOrNull()?.let { Details.key(false, it) }
         // Only a series: a film you're watching has no season, and its name alone could be some show's.
-        else -> watching.firstOrNull { it.key == c.key && it.season != null }?.let { shows[it.title] }?.let { Details.key(false, it.id) }
+        else -> watchingFor(c)?.takeIf { it.season != null }?.let { shows[it.title] }?.let { Details.key(false, it.id) }
     }
 
     /** The page for a card, if enough is known about its title to fill one. */
@@ -525,6 +552,9 @@ class HomeState {
     fun home() {
         reveal = null
         browsing = false
+        // The dock and row scroll back to the start. Up and Down must start fresh there too.
+        dockAt = null
+        shelfAt = null
         allApps = false
         idle = false
         panel = false
@@ -542,6 +572,7 @@ class HomeState {
     /** Back on screen from anywhere: never straight into the idle screen, whatever happened while away. */
     fun back() {
         backTick++
+        openingUntil = 0
         shown = true
         idle = false
         lastInput = SystemClock.uptimeMillis()

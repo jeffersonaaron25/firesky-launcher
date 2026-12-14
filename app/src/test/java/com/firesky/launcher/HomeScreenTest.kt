@@ -90,6 +90,21 @@ class HomeScreenTest {
         assertEquals(1, opened.size)
     }
 
+    @Test fun playWhileAnAppOpensDoesntLaunchItAgain() {
+        press(Key.DirectionCenter)
+        press(Key.MediaPlayPause)
+        assertEquals(listOf("t-resume"), opened)
+    }
+
+    @Test fun aQuickReturnFromAnAppAllowsAnImmediateNewChoice() {
+        press(Key.DirectionCenter)
+        rule.runOnIdle { s.back() }
+        settle(120)
+        press(Key.DirectionDown)
+        press(Key.DirectionCenter)
+        assertEquals(listOf("t-resume", "a-com.netflix.ninja"), opened)
+    }
+
     @Test fun okWorksAgainOnceTheAppHasHadTimeToOpen() {
         press(Key.DirectionCenter)
         s.openingUntil = 0
@@ -279,6 +294,28 @@ class HomeScreenTest {
         rule.onAllNodesWithText("1 h left · ends ", substring = true).assertCountEquals(1)
         press(Key.DirectionRight); press(Key.DirectionCenter)
         assertEquals(listOf("t-resume"), opened)
+    }
+
+    @Test fun playOnTheSecondUnfinishedTitleOpensThatTitle() {
+        s.apps = s.apps + app(Kodi.PKG, "Kodi", 0xFF176CA5)
+        s.kodi = Kodi.Item("Last Light", "movie", 1200.0, 4800.0, s.resume!!.savedAt - 1)
+        settle()
+        press(Key.DirectionRight)
+        assertEquals("t-kodi", s.focusAt)
+        press(Key.MediaPlay)
+        assertEquals(listOf("t-kodi"), opened)
+    }
+
+    @Test fun kodiKeepsThePathOfTheSelectedFilmAndOnlyOffersResumeForABookmark() {
+        s.apps = s.apps + app(Kodi.PKG, "Kodi", 0xFF176CA5)
+        s.kodi = Kodi.Item("Last Light", "first.mkv", 1200.0, 4800.0, s.resume!!.savedAt + 1)
+        settle()
+        rule.onAllNodesWithText("Resume on Kodi").assertCountEquals(1)
+        val first = s.rows[1].first()
+        s.kodi = Kodi.Item("Below Zero", "second.mkv", 0.0, 4800.0, s.resume!!.savedAt + 2)
+        settle()
+        assertEquals("first.mkv", s.playback(first).link)
+        rule.onAllNodesWithText("View on Kodi").assertCountEquals(1)
     }
 
     @Test fun backFromMoreKeepsTheDockSelectionAndItsOrder() {
@@ -478,6 +515,14 @@ class HomeScreenTest {
         assertTrue(opened.isEmpty())
     }
 
+    @Test fun theCardStopsAdvertisingOkWhileItsMenuHasTheRemote() {
+        rule.onAllNodesWithText("Open Netflix").assertCountEquals(1)
+        press(Key.Menu); settle()
+        rule.onAllNodesWithText("Open Netflix").assertCountEquals(0)
+        press(Key.Back); settle()
+        rule.onAllNodesWithText("Open Netflix").assertCountEquals(1)
+    }
+
     @Test fun wakingFromIdleKeepsTheSelectedAppAndConsumesTheFirstOk() {
         press(Key.DirectionDown)
         press(Key.DirectionRight)
@@ -506,7 +551,7 @@ class HomeScreenTest {
         assertTrue(s.panel)
     }
 
-    @Test fun aFullDockKeepsTheSelectedTileInViewEvenAfterMovingIt() {
+    private fun fillDock() {
         s.apps = Prefs.DEFAULT_DOCK.map { app(it, it.substringAfterLast('.'), 0xff004082) }
         repeat(4) { i ->
             val pkg = "extra$i"
@@ -514,6 +559,10 @@ class HomeScreenTest {
             s.addToDock(pkg)
         }
         settle()
+    }
+
+    @Test fun aFullDockKeepsTheSelectedTileInViewEvenAfterMovingIt() {
+        fillDock()
         val screen = rule.onRoot().fetchSemanticsNode().size.width
         fun visible(key: String) {
             settle()
@@ -543,13 +592,7 @@ class HomeScreenTest {
     }
 
     @Test fun homeShowsAFullDockFromItsStartAgain() {
-        s.apps = Prefs.DEFAULT_DOCK.map { app(it, it.substringAfterLast('.'), 0xff004082) }
-        repeat(4) { i ->
-            val pkg = "extra$i"
-            s.apps = s.apps + app(pkg, pkg, 0xff932051)
-            s.addToDock(pkg)
-        }
-        settle()
+        fillDock()
         val screen = rule.onRoot().fetchSemanticsNode().size.width
         val dock = s.dock()
         press(Key.DirectionDown)
@@ -563,6 +606,36 @@ class HomeScreenTest {
         assertEquals(s.first(), s.focusAt)
         val start = s.rects.getValue(dock.first().key)
         assertTrue("the dock's first app is off screen after Home: $start", start.left >= screen * .04f)
+    }
+
+    @Test fun downAfterHomeOrWakeStartsWhereItDidOnAFreshDock() {
+        fillDock()
+        val screen = rule.onRoot().fetchSemanticsNode().size.width
+        val dock = s.dock()
+        press(Key.DirectionDown)
+        val start = s.focusAt
+        for (reset in listOf(s::home, s::woke)) {
+            repeat(dock.size) { press(Key.DirectionRight) }
+            assertEquals(dock.last().key, s.focusAt)
+            press(Key.DirectionUp)
+            rule.runOnIdle { reset() }
+            settle()
+            press(Key.DirectionDown); settle()
+            assertEquals(start, s.focusAt)
+            assertTrue(s.rects.getValue(dock.first().key).left >= screen * .04f)
+        }
+    }
+
+    @Test fun homeFromAllAppsStartsOnTheFirstCard() {
+        press(Key.DirectionDown)
+        repeat(s.dock().size) { press(Key.DirectionRight) }
+        press(Key.DirectionCenter); settle()
+        assertTrue(s.allApps)
+        rule.runOnIdle { s.home() }
+        settle()
+        assertEquals("t-resume", s.focusAt)
+        press(Key.DirectionCenter)
+        assertEquals(listOf("t-resume"), opened)
     }
 
     @Test fun eightCardsAndTheRowSlidesToTheOneYouPick() {

@@ -72,6 +72,13 @@ class DetailKeysTest {
     /** The row is the paused Netflix, then the three titles. */
     private fun toTitle(n: Int) = repeat(n) { press(Key.DirectionRight) }
 
+    /** With the page up, only its button should describe OK. Home is still drawn behind it. */
+    private fun expectPageAction(label: String) {
+        val action = rule.onAllNodesWithText(label).fetchSemanticsNodes().single().boundsInRoot
+        val screen = rule.onRoot().fetchSemanticsNode().size
+        assertTrue("$label isn't on the bottom bar: $action", action.top > screen.height * .75f && action.bottom < screen.height)
+    }
+
     @Test fun playOnATitleOpensItsPage() {
         toTitle(1)
         assertEquals("t-title:t1", s.current)
@@ -80,7 +87,8 @@ class DetailKeysTest {
         assertEquals(listOf(DetailAct.PLAY, DetailAct.TRAILER, DetailAct.LIKED, DetailAct.DISLIKED, DetailAct.HIDE), s.detail!!.acts)
         assertTrue(opened.isEmpty())
         rule.onAllNodesWithText("What Show 1 is about.").assertCountEquals(1)
-        rule.onAllNodesWithText("▶  Play on Netflix").assertCountEquals(1)
+        // This link is to the title, so we can say where it opens but can't promise playback.
+        expectPageAction("View on Netflix")
         assertFalse(s.plain)
         // All five buttons fit across the screen, the last included.
         val screen = rule.onRoot().fetchSemanticsNode().size.width
@@ -123,6 +131,56 @@ class DetailKeysTest {
         press(Key.MediaPlayPause)
         assertNull(s.detail)
         assertEquals(listOf("t-resume"), opened)
+    }
+
+    @Test fun theSelectedTitleAndItsPageFollowTheCurrentNetflixLink() {
+        val pkg = "com.netflix.ninja"
+        fun episode(link: String?, until: Long, page: String?) = Watching.Item(
+            pkg, "ep", "Show 2", 1, 4, null, link, until, page, 600_000, 1_800_000, System.currentTimeMillis(),
+        )
+        val page = "https://www.netflix.com/title/2"
+        val link = "https://www.netflix.com/deeplink?episode=4"
+        s.shows = mapOf("Show 2" to Shows.Info(2, emptyMap(), null, null))
+        s.watching = listOf(episode(link, Long.MAX_VALUE, page))
+        settle()
+        assertEquals("t-w-ep", s.focusAt)
+        rule.onAllNodesWithText("Resume on Netflix").assertCountEquals(1)
+        press(Key.MediaPlayPause); settle()
+        assertEquals("Show 2", s.detail?.info?.title)
+        expectPageAction("Resume on Netflix")
+        s.watching = listOf(episode(link, 1L, page))
+        settle()
+        expectPageAction("View on Netflix")
+        s.watching = listOf(episode(null, 0L, null))
+        settle()
+        expectPageAction("Open Netflix")
+        press(Key.Back); settle()
+        assertEquals("t-w-ep", s.focusAt)
+        press(Key.DirectionCenter)
+        assertEquals(listOf("t-w-ep"), opened)
+    }
+
+    @Test fun theAppAloneNeverPromisesPlayback() {
+        rule.onAllNodesWithText("Open Netflix").assertCountEquals(1)
+        s.titles = listOf(Tmdb.Item(1, false, "Show 1", true, "com.netflix.ninja", "/b1.jpg", 99.0, null))
+        settle()
+        toTitle(1)
+        press(Key.MediaPlayPause); settle()
+        expectPageAction("Open Netflix")
+    }
+
+    @Test fun theLinkCanExpireWhileTheTitlePageStaysOpen() {
+        s.shows = mapOf("Show 2" to Shows.Info(2, emptyMap(), null, null))
+        val now = System.currentTimeMillis()
+        s.watching = listOf(Watching.Item("com.netflix.ninja", "ep", "Show 2", 1, 4, null,
+            "https://www.netflix.com/deeplink?episode=4", now + 10_000L, "https://www.netflix.com/title/2",
+            600_000, 1_800_000, now))
+        settle()
+        press(Key.MediaPlayPause); settle()
+        expectPageAction("Resume on Netflix")
+        settle(11_000)
+        expectPageAction("View on Netflix")
+        assertEquals("t-w-ep", s.detail?.card?.key)
     }
 
     @Test fun aTitleNothingIsKnownAboutCarriesOnToo() {

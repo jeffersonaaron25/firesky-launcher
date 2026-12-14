@@ -43,6 +43,7 @@ No ads, no sponsored rows, no account. It learns your habits on the TV and keeps
 - **The real sky** for your location, computed on the TV: stars, moon and planets, space station passes, meteor showers, the northern lights, and live clouds.
 - **A place under it:** mountains, a lake or coast, a city on its river whose windows light up after dark, plains or a forest by a lake, islands, or a sea of sand dunes; or shuffle them, each app a new one every morning. Each app gets its own version of the place, and water reflects the real sky. Or choose **space**: no ground at all, just the real stars, the Milky Way, constellations and galaxies, in the app's colour.
 - **Continue watching** from Netflix, Kodi or any app that reports playback. When the app shares the duration, you can see how much is left and when you'd finish.
+- **See where OK takes you.** On Home and the title page, **Resume on** uses a link for a title in progress or a Kodi bookmark. **View on** opens the title and **Open** starts the app. The app decides whether playback starts straight away.
 - **One featured suggestion.** Your unfinished titles and new episodes stay in view. When there's more to browse, press **Right** on the suggestion to see the rest, then **Back** to return to the short row. Highlight a film to see when it would end, or a show for the typical episode length, when known.
 - **Usually now** shows the app you tend to open at this hour when there's nothing to resume. FireSky learns this on the TV.
 - **New on your apps:** new and trending films and shows on the services you have installed, plus new episodes and seasons of what you watch. Optional; needs a free TMDB key.
@@ -59,7 +60,7 @@ No ads, no sponsored rows, no account. It learns your habits on the TV and keeps
 
 ## Screenshots
 
-![Continue watching with a single suggestion beside it and More on the right](docs/screenshots/tonight.jpg)
+![Continue watching with an OK hint to resume on Orchard, a single suggestion and More on the right](docs/screenshots/tonight.jpg)
 
 *Home and the [idle clock](docs/screenshots/idle-clock.jpg) in a Compose test with sample apps, titles and artwork, using FireSky's painted backdrop. The TV captures below show the earlier dock and longer row.*
 
@@ -182,7 +183,7 @@ The page your phone opens from the QR code walks through this too.
 | **OK** | Open the selected app or title |
 | **Right** on the featured suggestion when **More** appears | Reveal the rest of the row and select the next suggestion |
 | **Hold OK** or **Menu (☰)** | Options for the selected tile: move or hide it, or hide a card or see its details. On a suggestion: not interested, or seen it and whether you liked it. On the Settings tile: FireSky settings, or Amazon's home screen |
-| **Play/Pause** | On a film or show card, its title page. Anywhere else, carry on with what you were last watching |
+| **Play/Pause** | Open the selected title’s page when available. Otherwise continue the highlighted unfinished title, or the most recent one from the dock. On the music card, control the music |
 | **Up** to the temperature in the corner, then **OK** | Weather |
 | **Home** | Return to FireSky, on the tile you left from. Press again for the first card |
 | **Hold ≡** in another app | The time, the weather and your apps over what's playing |
