@@ -154,10 +154,12 @@ class HomeScreenTest {
         hold(Key.DirectionCenter)
         press(Key.DirectionCenter)
         assertEquals(first, s.moving)
+        rule.onAllNodesWithText("Left or Right to move · OK to finish").assertCountEquals(1)
         press(Key.DirectionRight)
         assertEquals(first, s.dock()[1].dockId)
         press(Key.DirectionCenter)
         assertNull(s.moving)
+        rule.onAllNodesWithText("Left or Right to move · OK to finish").assertCountEquals(0)
         val again = HomeState().apply { load(RuntimeEnvironment.getApplication()); apps = s.apps }
         assertEquals(first, again.dock()[1].dockId)
     }
@@ -476,6 +478,93 @@ class HomeScreenTest {
         assertTrue(opened.isEmpty())
     }
 
+    @Test fun wakingFromIdleKeepsTheSelectedAppAndConsumesTheFirstOk() {
+        press(Key.DirectionDown)
+        press(Key.DirectionRight)
+        val app = s.dock()[1].key
+        assertEquals(app, s.focusAt)
+        s.goIdle(); settle(1200)
+        press(Key.DirectionCenter)
+        assertFalse(s.idle)
+        assertTrue(opened.isEmpty())
+        assertEquals(app, s.focusAt)
+        // Another press during the fade goes straight to the selected app.
+        press(Key.DirectionCenter)
+        assertEquals(listOf(app), opened)
+    }
+
+    @Test fun theClockCanFadeOutTheWeatherWithoutLosingItsFocus() {
+        press(Key.DirectionUp)
+        assertEquals(HomeState.WX, s.focusAt)
+        rule.runOnIdle { s.goIdle() }
+        settle(1500)
+        press(Key.DirectionCenter)
+        assertFalse(s.idle)
+        assertFalse(s.panel)
+        assertEquals(HomeState.WX, s.focusAt)
+        press(Key.DirectionCenter)
+        assertTrue(s.panel)
+    }
+
+    @Test fun aFullDockKeepsTheSelectedTileInViewEvenAfterMovingIt() {
+        s.apps = Prefs.DEFAULT_DOCK.map { app(it, it.substringAfterLast('.'), 0xff004082) }
+        repeat(4) { i ->
+            val pkg = "extra$i"
+            s.apps = s.apps + app(pkg, pkg, 0xff932051)
+            s.addToDock(pkg)
+        }
+        settle()
+        val screen = rule.onRoot().fetchSemanticsNode().size.width
+        fun visible(key: String) {
+            settle()
+            assertEquals(key, s.focusAt)
+            val tile = s.rects.getValue(key)
+            assertTrue("$key is squeezed or clipped: $tile", tile.width >= screen * .04f)
+            assertTrue("$key is outside the TV safe area: $tile", tile.left >= screen * .04f && tile.right <= screen * .96f)
+        }
+        val dock = s.dock()
+        press(Key.DirectionDown)
+        // Down initially picks the closest app to the wide Continue card.
+        repeat(2) { press(Key.DirectionLeft) }
+        visible(dock.first().key)
+        repeat(dock.lastIndex) { press(Key.DirectionRight) }
+        visible(dock.last().key)
+        press(Key.DirectionCenter); settle()
+        assertTrue(s.allApps)
+        press(Key.Back)
+        visible(dock.last().key)
+        hold(Key.DirectionCenter)
+        press(Key.DirectionCenter)
+        assertEquals("all", s.moving)
+        repeat(dock.lastIndex) { press(Key.DirectionLeft) }
+        visible(dock.last().key)
+        press(Key.DirectionCenter)
+        assertEquals("all", s.dock().first().dockId)
+    }
+
+    @Test fun homeShowsAFullDockFromItsStartAgain() {
+        s.apps = Prefs.DEFAULT_DOCK.map { app(it, it.substringAfterLast('.'), 0xff004082) }
+        repeat(4) { i ->
+            val pkg = "extra$i"
+            s.apps = s.apps + app(pkg, pkg, 0xff932051)
+            s.addToDock(pkg)
+        }
+        settle()
+        val screen = rule.onRoot().fetchSemanticsNode().size.width
+        val dock = s.dock()
+        press(Key.DirectionDown)
+        repeat(dock.size) { press(Key.DirectionRight) }
+        settle()
+        assertEquals(dock.last().key, s.focusAt)
+        assertTrue("the dock should have scrolled along", s.rects.getValue(dock.first().key).left < screen * .04f)
+        // Home goes back to the first card, and the dock goes back to its first app, not where it was left.
+        rule.runOnIdle { s.home() }
+        settle()
+        assertEquals(s.first(), s.focusAt)
+        val start = s.rects.getValue(dock.first().key)
+        assertTrue("the dock's first app is off screen after Home: $start", start.left >= screen * .04f)
+    }
+
     @Test fun eightCardsAndTheRowSlidesToTheOneYouPick() {
         suggestions()
         val row = s.tonight()
@@ -587,6 +676,17 @@ class HomeScreenTest {
             assertFalse(Prefs.motion)
             press(Key.DirectionLeft)
             assertTrue(Prefs.motion)
+            // App colours can be turned off without changing the place or motion.
+            press(Key.DirectionDown)
+            assertTrue(Prefs.appColours)
+            press(Key.DirectionRight)
+            assertEquals(Prefs.APP_COLOURS, changed.last())
+            Prefs.init(RuntimeEnvironment.getApplication())
+            assertFalse(Prefs.appColours)
+            assertTrue(Prefs.motion)
+            assertEquals("", Prefs.chosen(Prefs.PLACE))
+            press(Key.DirectionLeft)
+            assertTrue(Prefs.appColours)
             // Then the temperature: Auto, then °C.
             press(Key.DirectionDown); press(Key.DirectionRight)
             assertEquals("celsius", Prefs.chosen(Prefs.TEMPERATURE))

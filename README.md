@@ -50,18 +50,18 @@ No ads, no sponsored rows, no account. It learns your habits on the TV and keeps
 - **Title pages:** the title's own logo, standing in the place its story is set (a film at sea on water, one in New York in the city), with the plot, year, rating, running time, genres, cast and TMDB score, and buttons to play it or watch its trailer in YouTube.
 - **Music:** while music plays on the TV, a Now playing card leads the row with the cover, the song and the artist. Select it, or leave the screen alone, and the song shows large, the whole scene takes the cover's colours, and OK opens the music app. The TV stays awake while you listen.
 - **Weather:** now, the next 12 hours and the week, with a heads-up when rain is coming. Also wind and gusts, humidity, UV, air quality, the length of the day (or the moon's phase at night), and what's worth looking for in tonight's sky: planets, the space station, meteors, the northern lights. Select the temperature in the top corner. No API key needed.
-- **Your dock, your order.** Pick the apps and their order; it never rearranges itself. Amazon's built-in extras stay out of the way.
+- **Your dock, your order.** Choose the apps and their order. The glass dock scrolls to keep the selected app in view. A white outline follows the remote and turns gold when you’re moving a tile. Amazon's built-in extras stay out of the way.
 - **Instant Home.** The Home button and waking the TV land on FireSky, not Amazon's home screen.
 - **PlayStation tile**, only when one is plugged in, that shows whether the console is on and switches to its input (TVs with Fire TV built in). Hold OK on it to turn it off.
 - **While you watch:** hold **≡** in any app for the time, the weather and your apps. A clock shows when you pause, and a quiet note when the space station is about to pass over or rain is near.
 - **Morning and evening brief:** the first time the TV wakes each day, and again after sunset, the date, the weather, the light and tonight's sky. It stays until you press a key.
-- **Idle mode:** after three minutes untouched, only the sky and the clock remain, with lightning in a thunderstorm, and now and then something passing: a hot-air balloon on a calm morning, birds at dusk, a kite on a windy afternoon, a sailboat on the water, a lit train across the plains at night, and fireworks at New Year.
+- **Idle mode:** after three minutes untouched, the time and date appear above the landscape. One press brings back the same selection. You might catch lightning in a thunderstorm, a hot-air balloon on a calm morning, birds at dusk, a kite on a windy afternoon, a sailboat on the water, a lit train across the plains at night or fireworks at New Year.
 
 ## Screenshots
 
 ![Continue watching with a single suggestion beside it and More on the right](docs/screenshots/tonight.jpg)
 
-*The short row in a Compose test with sample apps, titles and artwork, using FireSky's painted backdrop. The TV captures below show the longer row.*
+*Home and the [idle clock](docs/screenshots/idle-clock.jpg) in a Compose test with sample apps, titles and artwork, using FireSky's painted backdrop. The TV captures below show the earlier dock and longer row.*
 
 | | |
 |---|---|
@@ -153,6 +153,8 @@ FireSky's settings are on the TV: hold **OK** on the **Settings** tile (or press
 | Setting | What it does |
 |---|---|
 | Place | The land under the sky: Mountains, Water, City, Plains, Islands, Desert or Forest, or Space with no land at all; or shuffled among the landscapes, each app its own new one every morning, or one for all a day. Shuffling never picks space |
+| Motion | Gentle lifts the selected tile and lets the sky move between presses. Off keeps the white outline without the lift and stops the gentle background motion while browsing |
+| App colours | On lets the sky pick up a little colour from a selected app or poster once you stop on it. Off keeps the natural light of the day. Music still uses its cover colours on the idle screen |
 | Temperature, Wind, Clock | °C or °F, mph or km/h, 12 or 24-hour. Auto follows the TV |
 | Streaming country | Where your subscriptions are, for New and Trending. Auto follows the TV |
 | PlayStation tile | Only when the TV sees a PlayStation, always in the dock on a given HDMI port, or off |

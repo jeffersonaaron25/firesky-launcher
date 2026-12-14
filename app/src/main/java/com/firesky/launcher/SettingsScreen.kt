@@ -78,8 +78,13 @@ fun settingRows(s: HomeState, act: Actions): List<SettingRow> {
         ),
         SettingRow(
             "Motion", if (Prefs.motion) "Gentle" else "Off",
-            "Left alone for a moment, the home screen moves a little: water, city lights, clouds and stars. Any key stills it.",
+            "Gentle lifts the selected tile and brings the sky to life between presses. Off keeps the focus ring and stills the Home backdrop while you browse.",
             Prefs.MOTION, listOf("", "off"),
+        ),
+        SettingRow(
+            "App colours", if (Prefs.appColours) "On" else "Off",
+            "Let the landscape take a little colour from the app or poster you stop on. Turn this off to keep the natural colours of the sky.",
+            Prefs.APP_COLOURS, listOf("", "off"),
         ),
         SettingRow(
             "Temperature",
