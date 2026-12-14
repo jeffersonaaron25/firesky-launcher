@@ -168,7 +168,7 @@ object Sky {
      * night, when its own colours are nearly black. A greyer tile gets less of this, so Settings stays
      * quiet.
      */
-    fun tint(v: FloatArray, c: FloatArray) {
+    fun tint(v: FloatArray, c: FloatArray, strength: Float = 1f) {
         val hi = maxOf(c[0], c[1], c[2]).takeIf { it > 0 } ?: 1f
         val vivid = (hi - minOf(c[0], c[1], c[2])) / hi
         val hl = (.3f * c[0] + .59f * c[1] + .11f * c[2]).takeIf { it > 0 } ?: 1f
@@ -176,7 +176,7 @@ object Sky {
             val s = (.3f * v[o] + .59f * v[o + 1] + .11f * v[o + 2]) / hl
             for (i in 0 until 3) {
                 val soft = min(255f, c[i] * s)
-                v[o + i] = lerp(v[o + i], lerp(soft, max(soft, c[i] / hi * 255f * least), vivid), amt)
+                v[o + i] = lerp(v[o + i], lerp(soft, max(soft, c[i] / hi * 255f * least), vivid), amt * strength)
             }
         }
         for (o in 0 until 9 step 3) wash(o, .56f)
@@ -272,11 +272,16 @@ class Flow {
     }
 
     /** The light of minute [m], washed with [with] in place of the tile's own colour, leaving the land's shape alone. */
-    fun colour(m: Float, sun: Sun, with: FloatArray?) {
+    fun colour(m: Float, sun: Sun, with: FloatArray?, music: Float = 0f) {
         lit = Places.lit(m, sun)
         Sky.pack(m, sun, col)
         if (land?.kind == Places.SPACE) Sky.space(col)
-        with?.let { Sky.tint(col, it) }
+        // Keep some of the day's own light while browsing. Music still takes over fully,
+        // then fades back to the natural sky if the viewer turned app colours off.
+        with?.let {
+            val home = if (tint == null) 0f else .55f
+            Sky.tint(col, it, home + (1f - home) * music)
+        }
     }
 
     /** Only mountains drift from one range to the next: a city or a coast reshaping itself would just look broken. */

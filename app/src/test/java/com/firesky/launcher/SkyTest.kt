@@ -107,6 +107,29 @@ class SkyTest {
         assertTrue("the land turned red", f.col[15] > f.col[17])
     }
 
+    @Test fun appColoursKeepSomeDaylightAndMusicFadesBackToTheChosenSky() {
+        val shape = Sky.shape("com.netflix.ninja")
+        for (minute in listOf(midnight, 720f, sun.set.toFloat())) {
+            val f = Flow()
+            f.target(shape, null)
+            f.snap(minute, sun)
+            val natural = f.col.copyOf()
+            val vivid = natural.copyOf().also { Sky.tint(it, red) }
+            for (tile in listOf(null, red)) {
+                f.target(shape, tile)
+                f.snap(minute, sun)
+                assertEquals(shape[1][40], f.ridge[1][40], .001f)
+                val home = f.col.copyOf()
+                if (tile == null) assertTrue(natural.contentEquals(home))
+                else assertTrue(home[9] > natural[9] && home[9] < vivid[9])
+                f.colour(minute, sun, red, 1f)
+                assertTrue(vivid.contentEquals(f.col))
+                f.colour(minute, sun, red, 0f)
+                assertTrue(home.contentEquals(f.col))
+            }
+        }
+    }
+
     @Test fun withNoTileTheLandFollowsTheDay() {
         val f = Flow(); f.snap(720f, sun)
         assertEquals(Sky.KEYS.getValue("alpine").ridges[1][40], f.ridge[1][40], .001f)

@@ -57,6 +57,10 @@ object Prefs {
     const val MOTION = "motion"
     val motion get() = chosen(MOTION) != "off"
 
+    /** Let the selected app or poster colour the landscape, or keep the light of the day. */
+    const val APP_COLOURS = "app.colours"
+    val appColours get() = chosen(APP_COLOURS) != "off"
+
     /** The day's brief on the first wake: "" for on, "off". */
     const val BRIEF = "brief"
     val brief get() = chosen(BRIEF) != "off"

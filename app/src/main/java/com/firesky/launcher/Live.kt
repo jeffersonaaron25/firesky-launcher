@@ -1638,12 +1638,12 @@ class LiveView(ctx: Context, private val onFail: () -> Unit, private val onDrawn
                 musicFade = (musicFade + (if (musicOn) dt else -dt) / MUSIC_FADE_S).coerceIn(0f, 1f)
                 easeMusic(1f - exp(-dt / MUSIC_EASE_S))
                 painter.musicK = musicFade * (.3f + .1f * sin(idleS * 2 * PI.toFloat() / 9f))
-                // The whole scene takes the cover's colour, the land fully, as it takes a selected tile's.
+                // Let the cover colour the whole scene as it fades in.
                 val hue = musicHue
                 if (hue != null && (musicFade > 0f || was > 0f)) {
                     val tile = flow.tint
                     for (k in 0 until 3) washed[k] = if (tile == null) hue[k] else tile[k] + (hue[k] - tile[k]) * musicFade
-                    flow.colour(minuteNow(), sun, washed)
+                    flow.colour(minuteNow(), sun, washed, musicFade)
                 }
                 // A companion only while no balloon is in view: one thing at a time.
                 painter.sightK = if (painter.balloon[3] > 0f) Sightings.NONE else Sightings.at(idleS, sightCan, sightRun, painter.wind, painter.sight)

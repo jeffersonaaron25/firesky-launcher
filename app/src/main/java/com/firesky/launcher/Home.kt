@@ -25,6 +25,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -46,6 +47,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -53,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
@@ -61,7 +66,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -71,7 +75,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.FocusRequester
@@ -112,6 +115,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.ExperimentalTextApi
@@ -135,7 +139,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -339,7 +345,7 @@ private fun pick(s: HomeState, act: Actions, m: TileMenu) {
     s.menu = null
     Sfx.select()
     when (m.items[s.menuIndex]) {
-        MenuAct.MOVE -> { s.moving = c.dockId; s.toast = "◀ ▶ to move · OK to place" }
+        MenuAct.MOVE -> s.moving = c.dockId
         MenuAct.HIDE, MenuAct.HIDE_CARD, MenuAct.NOT_INTERESTED -> s.hide(c, s.after(c))
         MenuAct.LIKED -> s.seenIt(c, true, s.after(c))
         MenuAct.DISLIKED -> s.seenIt(c, false, s.after(c))
@@ -561,7 +567,7 @@ private fun Screen(s: HomeState, act: Actions) {
         }
     }
     val minute by remember { derivedStateOf { tick.value * TICK_MS / 60_000 } }
-    val now = remember(minute, s.backTick) { Calendar.getInstance() }
+    val now = remember(minute, s.backTick, s.settingsTick) { Calendar.getInstance() }
     // Idle: after three minutes untouched, only the wallpaper and the time remain.
     LaunchedEffect(Unit) {
         while (true) {
@@ -583,6 +589,8 @@ private fun Screen(s: HomeState, act: Actions) {
     val tonight by remember { derivedStateOf { if (s.browsing) full else full.atHome() } }
     val more = full.size > tonight.size
     val dock by remember { derivedStateOf { tick.value; s.backTick; s.dock() } }
+    val motion = remember(s.settingsTick) { Prefs.motion }
+    val appColours = remember(s.settingsTick) { Prefs.appColours }
     val wx = s.wxCard()
     // Which tile is selected is read only by the few things that follow it, so moving along a row
     // redraws the two tiles involved and the hero, not the whole screen.
@@ -607,18 +615,14 @@ private fun Screen(s: HomeState, act: Actions) {
     val wait = if (was.idle && !s.idle && !s.allApps) LEAVE_IDLE_WAIT_MS else 0
     was.idle = s.idle
     val ui by animateFloatAsState(if (s.idle || s.allApps) 0f else 1f, tween(if (s.allApps) 200 else 800, delayMillis = wait), label = "ui")
-    val drop by animateFloatAsState(if (s.idle) 1f else 0f, tween(600, easing = FastOutSlowInEasing), label = "drop")
+    val drop by animateFloatAsState(if (s.idle && motion) 1f else 0f, tween(600, easing = FastOutSlowInEasing), label = "drop")
     val dockA = remember { Animatable(1f) }
 
-    // The selected tile tilts and catches the light when you land on it, then holds still. A screen
-    // that never stops drawing never lets Android settle after switching apps, which keeps the app
-    // you just left running for ten seconds more.
-    val wob = remember { Animatable(.5f) }
-    val shine = remember { Animatable(1f) }
-    val landed = remember { mutableIntStateOf(0) }
+    // The painted fallback follows the same settled selection as the live sky.
+    val paintColour = remember { mutableStateOf<Color?>(null) }
     // More cards than fit on screen, so the row slides along to keep the selected one in view.
     val slide = remember { Animatable(0f) }
-    Follow(s, hero, inShelf, at, tonight.size, more, landed, wob, shine, slide, dockA)
+    Follow(s, hero, inShelf, at, tonight.size, more, motion, appColours, paintColour, slide, dockA)
 
     val reqs = remember { HashMap<String, FocusRequester>() }
     fun req(k: String) = reqs.getOrPut(k) { FocusRequester() }
@@ -701,17 +705,17 @@ private fun Screen(s: HomeState, act: Actions) {
     fun Modifier.rising(delay: Float, always: Boolean = false) = graphicsLayer {
         val p = riseAt(riseNow(), delay)
         alpha = if (always) p else p * (1 - briefA)
-        translationY = z.px(20f) * (1 - p)
+        translationY = if (motion) z.px(20f) * (1 - p) else 0f
     }
     // Whether the rise is under way, not how far along: the frames in between only need drawing.
     val rising by remember { derivedStateOf { riseNow() < 1f } }
 
-    val tile = remember(s, act) {
+    val tile = remember(s, act, motion) {
         // The music's card shows the music on its own; its app is a press away from there.
         val open: (Card) -> Unit = { c -> if (c.key == HomeState.MUSIC_CARD && s.music != null) s.listen() else act.open(c) }
-        TileSet(wob.asState(), shine.asState(), { select(it.key); s.focusAt = it.key; landed.intValue++ }, open, s::openMenu, s.rects)
+        TileSet(motion, { select(it.key); s.focusAt = it.key }, open, s::openMenu, s.rects)
     }
-    val allTile = remember(s, act) { TileSet(wob.asState(), shine.asState(), { s.current = it.key; landed.intValue++ }, act::open, s::openMenu, s.rects) }
+    val allTile = remember(s, act, motion) { TileSet(motion, { s.current = it.key }, act::open, s::openMenu, s.rects) }
 
     Box(Modifier.fillMaxSize()) {
         if (s.liveOk) {
@@ -721,15 +725,35 @@ private fun Screen(s: HomeState, act: Actions) {
             )
         } else {
             val hour = now.get(Calendar.HOUR_OF_DAY)
-            Painted(Landscape.keyFor(hour, now.get(Calendar.MINUTE)), hero, if (hour >= 23 || hour < 5) .8f else 1f)
+            Wallpaper(
+                Landscape.keyFor(hour, now.get(Calendar.MINUTE)), paintColour,
+                if (hour >= 23 || hour < 5) .8f else 1f, motion, s.idle,
+            )
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent, .48f to Color.Transparent, 1f to Color.Black.copy(alpha = .78f))))
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color.Black.copy(alpha = .5f), .6f to Color.Transparent)))
         }
 
-        Status(s, wx, now, req(HomeState.WX), { select(it.key); s.focusAt = it.key }, Modifier.align(Alignment.TopEnd).padding(top = z.d(42), end = z.d(60)).rising(200f, always = true))
+        // Leave the weather button in the focus tree so a press can return to it from idle.
+        val clockOnly = s.idle && !listening
+        val statusAlpha by animateFloatAsState(if (clockOnly) 0f else 1f, tween(if (clockOnly) 350 else 250), label = "status")
+        Status(
+            s, wx, now, motion, req(HomeState.WX), { select(it.key); s.focusAt = it.key },
+            Modifier.align(Alignment.TopEnd).padding(top = z.d(42), end = z.d(60))
+                .rising(200f, always = true).graphicsLayer { alpha = statusAlpha },
+        )
+        AnimatedVisibility(
+            clockOnly, Modifier.align(Alignment.TopCenter).padding(top = z.d(78)),
+            enter = fadeIn(tween(650, delayMillis = 300)), exit = fadeOut(tween(180)),
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Clock(now, large = true)
+                val day = remember(now) { SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(now.time) }
+                T(day, 22f, 400, .94f, .025f)
+            }
+        }
         NowPlaying(s)
 
-        Box(Modifier.offset(z.d(72), z.d(176)).graphicsLayer { alpha = ui }.rising(300f)) { Hero(hero, s, now.timeInMillis) }
+        Box(Modifier.offset(z.d(72), z.d(176)).graphicsLayer { alpha = ui }.rising(300f)) { Hero(hero, s, now.timeInMillis, motion) }
         if (briefA > 0f) (s.brief ?: lastBrief)?.let { b ->
             Box(Modifier.offset(z.d(72), z.d(176)).rising(300f, always = true).graphicsLayer { alpha = briefA }) { BriefView(b) }
         }
@@ -762,26 +786,15 @@ private fun Screen(s: HomeState, act: Actions) {
             )
         }
 
-        val dockShape = RoundedCornerShape(z.d(28))
-        Row(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = z.d(26))
-                .rising(540f)
-                .graphicsLayer { alpha = ui * dockA.value; translationY = z.px(150f) * drop; compositingStrategy = CompositingStrategy.ModulateAlpha }
-                .background(Color.White.copy(alpha = .10f), dockShape)
-                .border(1.dp, Color.White.copy(alpha = .15f), dockShape)
-                .padding(horizontal = z.d(18), vertical = z.d(12)),
-            horizontalArrangement = Arrangement.spacedBy(z.d(12)),
-        ) {
-            // Before the apps are known, the dock holds places for them in front of its own tiles.
-            if (sweep != null && s.apps.isEmpty()) for (i in 0 until s.expectDock) Skeleton(100f, 56f, 12f, i * 112f, sweep)
-            dock.forEachIndexed { i, c ->
-                key(c.key) {
-                    Tile(c, s.app(c.pkg), 100f, 56f, true, req(c.key), tile, step = i, moving = s.moving != null && s.moving == c.dockId, fadeIn = s.loading)
-                }
-            }
-        }
+        Dock(
+            dock, s, tile, sweep, ::req,
+            Modifier.align(Alignment.BottomCenter).padding(bottom = z.d(38)).rising(540f)
+                .graphicsLayer {
+                    alpha = ui * dockA.value
+                    translationY = z.px(100f) * drop
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                },
+        )
 
         if (s.allApps) AllApps(s, act, allTile)
         Menu(s)
@@ -797,35 +810,18 @@ private fun Screen(s: HomeState, act: Actions) {
     }
 }
 
-/**
- * Everything that follows the selected tile: its tilt and shine, the backdrop taking its colour,
- * the row sliding to keep it in view, the dock stepping back. It draws nothing, and sits apart so
- * that these are all that a move along a row wakes.
- */
+/** Keeping these reads here means a focus change doesn't recompose the whole screen. */
 @Composable
 private fun Follow(
-    s: HomeState, hero: State<Card?>, inShelf: State<Boolean>, at: State<Int>, cards: Int, more: Boolean, landed: State<Int>,
-    wob: Animatable<Float, AnimationVector1D>, shine: Animatable<Float, AnimationVector1D>,
+    s: HomeState, hero: State<Card?>, inShelf: State<Boolean>, at: State<Int>, cards: Int, more: Boolean,
+    motion: Boolean, appColours: Boolean, paintColour: MutableState<Color?>,
     slide: Animatable<Float, AnimationVector1D>, dockA: Animatable<Float, AnimationVector1D>,
 ) {
     val z = LocalDz.current
-    val n = landed.value
-    LaunchedEffect(n) {
-        if (n == 0) return@LaunchedEffect
-        launch {
-            shine.snapTo(.3f)
-            delay(250)
-            shine.animateTo(.7f, tween(1600, easing = LinearEasing))
-            shine.snapTo(1f)
-        }
-        wob.animateTo(1f, tween(1000, easing = FastOutSlowInEasing))
-        wob.animateTo(0f, tween(2000, easing = FastOutSlowInEasing))
-        wob.animateTo(.5f, tween(1200, easing = FastOutSlowInEasing))
-    }
-
     // Waiting for you to settle means moving quickly along the row costs the backdrop nothing.
     val c = hero.value
-    LaunchedEffect(c?.key, c?.hue, s.live) {
+    val tint = c?.hue?.takeIf { appColours && c.kind != Kind.WEATHER }
+    LaunchedEffect(c?.key, tint, s.live, s.liveOk) {
         c ?: return@LaunchedEffect
         val id = when (c.kind) {
             Kind.WEATHER -> null
@@ -835,23 +831,26 @@ private fun Follow(
             else -> c.pkg
         }
         delay(140)
-        s.live?.focus(id, if (c.kind == Kind.WEATHER) null else c.hue.rgb())
+        if (s.liveOk) s.live?.focus(id, tint?.rgb()) else paintColour.value = tint
     }
 
     // Let the More hint fit beside the last pick. Folding the row also pulls it back into view.
     val i = at.value
-    LaunchedEffect(i, cards, more) {
+    LaunchedEffect(i, cards, more, motion) {
         val step = CARD_W + CARD_GAP
         val fit = if (more) ROW_FIT - MORE_WIDTH else ROW_FIT
         val most = ((cards - 1) * step - fit).coerceAtLeast(0f)
         val now = slide.value / z.px(1)
         val want = if (i < 0) now.coerceAtMost(most) else now.coerceIn(i * step - fit, i * step).coerceIn(0f, most)
-        if (want != now) slide.animateTo(z.px(want), tween(320, easing = FastOutSlowInEasing))
+        if (want != now) {
+            if (motion) slide.animateTo(z.px(want), tween(240, easing = FastOutSlowInEasing))
+            else slide.snapTo(z.px(want))
+        }
     }
 
     // The dock steps back while you're among the cards.
     val shelf = inShelf.value
-    LaunchedEffect(shelf) { dockA.animateTo(if (shelf) .7f else 1f, tween(400)) }
+    LaunchedEffect(shelf, motion) { dockA.animateTo(if (shelf) .86f else 1f, tween(if (motion) 220 else 0)) }
 }
 
 /* ---------- wallpaper ---------- */
@@ -870,43 +869,47 @@ object Walls {
     }
 }
 
-/** The painted scene, washed with the selected tile's colour. */
+/** The painted fallback can draw the original bitmap directly when app colours are off. */
 @Composable
-private fun Painted(key: String, hero: State<Card?>, dim: Float) {
-    val tint by animateColorAsState(hero.value?.hue ?: Color(0xFF6A3A6C), tween(1000), label = "tint")
-    Wallpaper(key, tint, dim)
-}
-
-@Composable
-private fun Wallpaper(key: String, tint: Color, dim: Float) {
+private fun Wallpaper(key: String, colour: State<Color?>, dim: Float, motion: Boolean, idle: Boolean) {
     val z = LocalDz.current
     val bmp by produceState<ImageBitmap?>(null, key, z.widthPx) {
         value = withContext(Dispatchers.Default) { Walls.get(key, z.widthPx) }
     }
-    val kb = rememberInfiniteTransition(label = "kb")
-    val t = kb.animateFloat(0f, 1f, infiniteRepeatable(tween(50_000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "kbT")
+    // No full-screen pan competing with the remote. Only drift when left alone.
+    val pan = remember { Animatable(0f) }
+    LaunchedEffect(idle, motion) {
+        if (idle && motion) {
+            while (true) {
+                pan.animateTo(1f, tween(50_000, easing = FastOutSlowInEasing))
+                pan.animateTo(0f, tween(50_000, easing = FastOutSlowInEasing))
+            }
+        }
+    }
     val gray = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) }
-    val tintNow by rememberUpdatedState(tint)
+    val tint = colour.value?.let { animateColorAsState(it, tween(if (motion) 850 else 0), label = "tint") }
     Crossfade(bmp, animationSpec = tween(1500), label = "wall") { b ->
         if (b != null) {
             Box(
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val p = t.value
-                        val sc = 1.02f + .10f * p
+                        val p = pan.value
+                        val sc = 1f + .10f * p
                         scaleX = sc; scaleY = sc
                         translationX = -z.px(28f) * p
                         translationY = -z.px(10f) * p
-                        compositingStrategy = CompositingStrategy.Offscreen
+                        compositingStrategy = if (tint == null) CompositingStrategy.Auto else CompositingStrategy.Offscreen
                     }
                     .drawBehind {
-                        // 28% of the original scene over 72% of a greyscale copy overlaid with the
-                        // app's colour: dark areas take the hue, bright areas stay pale.
                         val dst = IntSize(size.width.roundToInt(), size.height.roundToInt())
-                        drawImage(b, dstSize = dst, colorFilter = gray)
-                        drawRect(tintNow, blendMode = BlendMode.Overlay)
-                        drawImage(b, dstSize = dst, alpha = .28f)
+                        if (tint == null) drawImage(b, dstSize = dst)
+                        else {
+                            // Retain most of the scene's own colour, especially at sunrise and sunset.
+                            drawImage(b, dstSize = dst, colorFilter = gray)
+                            drawRect(tint.value, blendMode = BlendMode.Overlay)
+                            drawImage(b, dstSize = dst, alpha = .64f)
+                        }
                         if (dim < 1f) drawRect(Color.Black.copy(alpha = 1f - dim))
                     },
             )
@@ -917,27 +920,38 @@ private fun Wallpaper(key: String, tint: Color, dim: Float) {
 /* ---------- hero, status, toast ---------- */
 
 @Composable
-private fun Hero(hero: State<Card?>, s: HomeState, now: Long) {
+private fun Hero(hero: State<Card?>, s: HomeState, now: Long, motion: Boolean) {
     val z = LocalDz.current
     AnimatedContent(
         targetState = hero.value,
         contentKey = { it?.key },
         transitionSpec = {
-            (fadeIn(tween(550)) + slideInVertically(tween(550, easing = FastOutSlowInEasing)) { z.px(14f).toInt() }) togetherWith
-                fadeOut(tween(180))
+            val enter = if (motion) fadeIn(tween(220)) + slideInVertically(tween(220)) { z.px(7f).toInt() } else fadeIn(tween(0))
+            (enter togetherWith fadeOut(tween(if (motion) 90 else 0))).using(null)
         },
         label = "hero",
     ) { card ->
         if (card != null) {
             // Points take more room than a meta line, so that card sits a little higher, clear of the row.
             Column(if (card.notes.isNotEmpty()) Modifier.offset(y = -z.d(30)) else Modifier) {
-                Box(Modifier.height(z.d(20))) { if (card.label.isNotEmpty()) T(card.label.uppercase(), 14f, 600, .7f, .16f) }
-                Box(Modifier.height(z.d(116)).widthIn(max = z.d(1130)), contentAlignment = Alignment.CenterStart) { T(card.title, 74f, 600, spacing = -.025f) }
+                val moving = s.moving != null && card.dockId == s.moving
+                val label = if (moving) "Move tile" else card.label
+                Row(Modifier.height(z.d(24)), verticalAlignment = Alignment.CenterVertically) {
+                    if (card.progress != null) {
+                        Canvas(Modifier.size(z.d(14), z.d(16))) {
+                            drawPath(Path().apply { moveTo(0f, 0f); lineTo(size.width, center.y); lineTo(0f, size.height); close() }, Color.White)
+                        }
+                        Spacer(Modifier.width(z.d(12)))
+                    }
+                    if (label.isNotEmpty()) T(label.uppercase(), 16f, 600, .9f, .14f)
+                }
+                Box(Modifier.height(z.d(108)).widthIn(max = z.d(1130)), contentAlignment = Alignment.CenterStart) { T(card.title, 72f, 600, spacing = -.03f) }
                 // Only for titles you haven't started: a show you're midway through has its own time left.
                 val timing = card.takeIf { it.kind == Kind.TITLE }?.let(s::detailKey)?.let { s.details[it] }?.let { Details.onHome(it, now) }
                 val meta = if (timing == null) card.meta else "${card.meta} · $timing"
-                if (meta.isNotEmpty()) T(meta, 26f, 400, .86f)
-                if (card.sub.isNotEmpty()) Box(Modifier.padding(top = z.d(6))) { T(card.sub, 20f, 400, .6f) }
+                if (moving) T("Left or Right to move · OK to finish", 25f, 500)
+                else if (meta.isNotEmpty()) T(meta, 26f, 400, .94f)
+                if (card.sub.isNotEmpty()) Box(Modifier.padding(top = z.d(6))) { T(card.sub, 21f, 400, .82f) }
                 if (card.why.isNotEmpty()) Box(Modifier.padding(top = z.d(10)).widthIn(max = z.d(900))) { T(card.why, 22f, 400, .86f, lines = 2) }
                 if (card.notes.isNotEmpty()) Points(card.notes)
             }
@@ -961,7 +975,7 @@ private fun Points(notes: List<String>) {
 }
 
 @Composable
-private fun Status(s: HomeState, wx: Card?, now: Calendar, req: FocusRequester, onFocus: (Card) -> Unit, m: Modifier) {
+private fun Status(s: HomeState, wx: Card?, now: Calendar, motion: Boolean, req: FocusRequester, onFocus: (Card) -> Unit, m: Modifier) {
     val z = LocalDz.current
     Row(
         m.onGloballyPositioned { s.rects[STATUS] = it.boundsInRoot() },
@@ -984,7 +998,7 @@ private fun Status(s: HomeState, wx: Card?, now: Calendar, req: FocusRequester, 
         val w = s.wx
         if (w != null && wx != null) {
             var f by remember { mutableStateOf(false) }
-            val lift by animateFloatAsState(if (f) 1f else 0f, tween(250), label = "chip")
+            val lift by animateFloatAsState(if (f) 1f else 0f, tween(if (motion) 170 else 0), label = "chip")
             var down by remember { mutableStateOf(false) }
             Row(
                 Modifier
@@ -997,7 +1011,7 @@ private fun Status(s: HomeState, wx: Card?, now: Calendar, req: FocusRequester, 
                         else if (e.type == KeyEventType.KeyUp && down) { down = false; s.panel = true; Sfx.select() }
                         true
                     }
-                    .graphicsLayer { scaleX = 1 + .08f * lift; scaleY = 1 + .08f * lift }
+                    .graphicsLayer { scaleX = if (motion) 1 + .08f * lift else 1f; scaleY = scaleX }
                     .height(z.d(48))
                     .background(Color.White.copy(alpha = lift), RoundedCornerShape(50))
                     .padding(horizontal = z.d(14)),
@@ -1008,7 +1022,17 @@ private fun Status(s: HomeState, wx: Card?, now: Calendar, req: FocusRequester, 
                 T("${w.temp}°", 26f, 400, color = lerp(Color.White, Color(0xFF111111), lift))
             }
         }
-        T(Prefs.time(now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE)), 54f, 200)
+        Clock(now)
+    }
+}
+
+@Composable
+private fun Clock(now: Calendar, large: Boolean = false) {
+    val z = LocalDz.current
+    val hour = now.get(Calendar.HOUR_OF_DAY)
+    Row(horizontalArrangement = Arrangement.spacedBy(z.d(if (large) 14 else 8))) {
+        T(Prefs.time(hour, now.get(Calendar.MINUTE)), if (large) 104f else 46f, 300, spacing = -.025f, modifier = Modifier.alignByBaseline())
+        if (!Prefs.clock24) T(if (hour < 12) "AM" else "PM", if (large) 28f else 18f, 500, modifier = Modifier.alignByBaseline())
     }
 }
 
@@ -1057,9 +1081,52 @@ private fun Toast(s: HomeState, m: Modifier) {
 
 /* ---------- tiles ---------- */
 
+private val Card.tool get() = kind == Kind.ALL || kind == Kind.SETTINGS
+
+// A light upper rim and a cool, transparent base let the landscape show through without
+// sampling or blurring the live wallpaper. Only the contents scroll when the dock fills up.
+private val glass = Brush.verticalGradient(
+    0f to Color(0x44B6D6F8), .5f to Color(0x306D91B6), 1f to Color(0x64213854),
+)
+private val rim = Brush.verticalGradient(listOf(Color(0x8AE1EEFF), Color(0x406E90B0), Color(0x5595BCE5)))
+
+@Composable
+private fun Dock(
+    cards: List<Card>, s: HomeState, tile: TileSet, sweep: State<Float>?,
+    req: (String) -> FocusRequester, modifier: Modifier,
+) {
+    val z = LocalDz.current
+    val shape = RoundedCornerShape(z.d(28))
+    Row(
+        modifier.widthIn(max = z.d(1152))
+            .background(glass, shape)
+            .border(z.d(1), rim, shape)
+            .padding(horizontal = z.d(12), vertical = z.d(14))
+            .horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (sweep != null && s.apps.isEmpty()) for (i in 0 until s.expectDock) {
+            Box(Modifier.padding(horizontal = z.d(6))) { Skeleton(100f, 56f, 12f, i * 112f, sweep) }
+        }
+        cards.forEachIndexed { i, c ->
+            key(c.key) {
+                // Separate the two shortcuts only while they sit together at the end.
+                if (i > 0 && i == cards.size - 2 && c.tool && cards.last().tool) {
+                    Spacer(Modifier.padding(horizontal = z.d(6)).width(z.d(1)).height(z.d(34)).background(Color.White.copy(alpha = .3f)))
+                }
+                Tile(
+                    c, s.app(c.pkg), if (c.tool) 56f else 100f, 56f, true, req(c.key), tile,
+                    step = i, moving = s.moving == c.dockId, fadeIn = s.loading,
+                    outer = if (c.tool) Modifier.semantics { contentDescription = c.title } else Modifier,
+                )
+            }
+        }
+    }
+}
+
 /** What every tile shares. */
 private class TileSet(
-    val wob: State<Float>, val shine: State<Float>, val onFocus: (Card) -> Unit,
+    val motion: Boolean, val onFocus: (Card) -> Unit,
     val onOpen: (Card) -> Unit, val onHold: (Card) -> Unit, val rects: MutableMap<String, Rect>,
 )
 
@@ -1077,11 +1144,20 @@ private fun Tile(
     // A press only counts if it started here: a release left over from another app must do nothing.
     var down by remember { mutableStateOf(false) }
     var hold by remember { mutableStateOf<Job?>(null) }
-    val lift by animateFloatAsState(if (f) 1f else 0f, tween(280, easing = FastOutSlowInEasing), label = "lift")
+    // The ring follows focus immediately. Only the small lift animates, even on a long run of presses.
+    val lift by animateFloatAsState(if (f && t.motion) 1f else 0f, tween(170), label = "lift")
     val shape = RoundedCornerShape(z.d(if (dock) 12 else 16))
-    val base = outer.size(z.d(w), z.d(h)).zIndex(if (f) 2f else 0f).graphicsLayer { alpha = appear.value }
+    // Focus scrolls the whole slot into view, leaving room on each side for the lift.
+    val slot = if (dock) w + 12f else w
+    val base = outer.size(z.d(slot), z.d(h)).zIndex(if (f) 2f else 0f).graphicsLayer { alpha = appear.value }
+    val movingSlot = if (moving) {
+        // Reordering a tile changes its position without changing focus.
+        val request = remember { BringIntoViewRequester() }
+        LaunchedEffect(step) { withFrameNanos { }; request.bringIntoView() }
+        Modifier.bringIntoViewRequester(request).semantics { stateDescription = "Moving" }
+    } else Modifier
     val mod = (if (req != null) base.focusRequester(req) else base)
-        .onGloballyPositioned { t.rects[c.key] = it.boundsInRoot() }
+        .then(movingSlot)
         .onFocusChanged { f = it.isFocused; if (it.isFocused) { t.onFocus(c); if (Sfx.armed) Sfx.move(step) } }
         .focusable()
         .onKeyEvent { e ->
@@ -1099,17 +1175,13 @@ private fun Tile(
             }
             true
         }
+        .then(if (dock) Modifier.padding(horizontal = z.d(6)) else Modifier)
+        .onGloballyPositioned { t.rects[c.key] = it.boundsInRoot() }
         .graphicsLayer {
-            val sc = 1f + (if (dock) .26f else .10f) * lift
+            val sc = 1f + (if (dock) .10f else .07f) * lift
             scaleX = sc; scaleY = sc
-            translationY = -z.px(if (moving) 16f else 8f) * lift
-            if (dock && lift > 0f && !moving) {
-                val k = t.wob.value
-                rotationY = (-6f + 12f * k) * lift
-                rotationX = (7f - 3f * k) * lift
-                cameraDistance = 14f * density
-            }
-            shadowElevation = z.px(if (dock) 6f + 14f * lift else 8f + 16f * lift)
+            translationY = -z.px(if (moving) 10f else 5f) * lift
+            shadowElevation = z.px(if (c.tool) 0f else 4f + 8f * lift)
             this.shape = shape
             clip = false
         }
@@ -1118,24 +1190,7 @@ private fun Tile(
             Modifier
                 .fillMaxSize()
                 .clip(shape)
-                .background(bgFor(c, app))
-                .drawWithContent {
-                    drawContent()
-                    if (f) {
-                        // The light sweep across the selected tile.
-                        val p = ((t.shine.value - .3f) / .4f).coerceIn(0f, 1f)
-                        if (p > 0f && p < 1f) {
-                            val x = size.width * (-.5f + 2f * p)
-                            drawRect(
-                                Brush.linearGradient(
-                                    listOf(Color.Transparent, Color.White.copy(alpha = .38f), Color.Transparent),
-                                    start = Offset(x - size.width * .3f, 0f),
-                                    end = Offset(x + size.width * .3f, size.height),
-                                ),
-                            )
-                        }
-                    }
-                },
+                .background(bgFor(c, app)),
         ) {
             TileContent(c, app, h, thumb)
             c.progress?.let { p ->
@@ -1150,16 +1205,17 @@ private fun Tile(
                 ) { Box(Modifier.fillMaxHeight().fillMaxWidth(p).background(Color.White)) }
             }
         }
-        // In the row, the lift alone is hard to see against a bright horizon or two similar posters.
-        // The dock's tiles lift and tilt far more, and there an outline means the tile is being moved.
-        if (moving) Box(Modifier.fillMaxSize().border(z.d(3), Color.White, shape))
-        else if (f && !dock) Box(Modifier.fillMaxSize().border(z.d(2), Color.White.copy(alpha = .92f), shape))
+        // A narrow dark keyline keeps white focus visible over a white banner too.
+        if (f || moving) {
+            val ink = if (moving) Color(0xFFFFCB72) else Color.White
+            Box(Modifier.fillMaxSize().border(z.d(3), ink, shape).border(z.d(4.5f), Color(0xBB041021), shape))
+        }
     }
 }
 
 private fun bgFor(c: Card, app: AppEntry?): Brush = when (c.kind) {
     Kind.PS5 -> Brush.linearGradient(listOf(Color(0xFF0D3A8F), Color(0xFF00266B)))
-    Kind.SETTINGS, Kind.ALL -> SolidColor(Color(0xFF2A2F3A))
+    Kind.SETTINGS, Kind.ALL -> SolidColor(Color.Transparent)
     Kind.SETUP, Kind.UPDATE -> Brush.linearGradient(listOf(Color(0xFF2B5C93), Color(0xFF16324F)))
     else -> SolidColor(if (app?.banner != null) Color.Black else lerp(app?.hue ?: Color.DarkGray, Color.Black, .45f))
 }
@@ -1207,7 +1263,7 @@ private fun TileContent(c: Card, app: AppEntry?, h: Float, thumb: ImageBitmap? =
             app?.icon != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Image(app.icon, app.label, Modifier.fillMaxHeight(.64f).aspectRatio(1f))
             }
-            else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { T(c.title, h * .2f, 600) }
+            else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { T(c.title, h * .24f, 600) }
         }
     }
 }
@@ -1327,7 +1383,7 @@ internal fun DrawScope.drop() {
 }
 
 private fun DrawScope.gear() {
-    val r = size.height
+    val r = size.height * .78f
     val c = center
     drawCircle(Color.White, r * .22f, c, style = Stroke(r * .07f))
     drawCircle(Color.White, r * .08f, c, style = Stroke(r * .06f))
@@ -1337,7 +1393,7 @@ private fun DrawScope.gear() {
 }
 
 private fun DrawScope.dots() {
-    val r = size.height
+    val r = size.height * .78f
     for (i in -1..1) for (j in -1..1) drawCircle(Color.White, r * .045f, Offset(center.x + i * r * .17f, center.y + j * r * .17f))
 }
 

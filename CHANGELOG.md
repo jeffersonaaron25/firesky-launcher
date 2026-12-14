@@ -9,6 +9,14 @@ put on a TV between releases (1.2.1, 1.2.2), which the next release always repla
 Before tagging a release, rename **Unreleased** to its version and date, like `## 1.2.0 - 2026-11-20`.
 The release workflow publishes that section as the release notes, and stops if it has none.
 
+## Unreleased
+
+- A clearer outline shows which app or title OK will open
+- A glass dock scrolls to keep every app within reach
+- A larger clock and the date appear when Home goes idle
+- Turn off App colours to keep the sky’s natural light
+- Motion Off keeps tiles still as you move between them
+
 ## 1.8.0 - 2026-12-13
 
 - One suggestion on Home. Press Right for more, Back for fewer
