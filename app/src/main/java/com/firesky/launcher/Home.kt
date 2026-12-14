@@ -1097,12 +1097,15 @@ private fun Dock(
 ) {
     val z = LocalDz.current
     val shape = RoundedCornerShape(z.d(28))
+    // Home starts the dock from its first app again, rather than wherever it was last scrolled to.
+    val scroll = rememberScrollState()
+    LaunchedEffect(s.homeTick) { scroll.scrollTo(0) }
     Row(
         modifier.widthIn(max = z.d(1152))
             .background(glass, shape)
             .border(z.d(1), rim, shape)
             .padding(horizontal = z.d(12), vertical = z.d(14))
-            .horizontalScroll(rememberScrollState()),
+            .horizontalScroll(scroll),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (sweep != null && s.apps.isEmpty()) for (i in 0 until s.expectDock) {

@@ -542,6 +542,29 @@ class HomeScreenTest {
         assertEquals("all", s.dock().first().dockId)
     }
 
+    @Test fun homeShowsAFullDockFromItsStartAgain() {
+        s.apps = Prefs.DEFAULT_DOCK.map { app(it, it.substringAfterLast('.'), 0xff004082) }
+        repeat(4) { i ->
+            val pkg = "extra$i"
+            s.apps = s.apps + app(pkg, pkg, 0xff932051)
+            s.addToDock(pkg)
+        }
+        settle()
+        val screen = rule.onRoot().fetchSemanticsNode().size.width
+        val dock = s.dock()
+        press(Key.DirectionDown)
+        repeat(dock.size) { press(Key.DirectionRight) }
+        settle()
+        assertEquals(dock.last().key, s.focusAt)
+        assertTrue("the dock should have scrolled along", s.rects.getValue(dock.first().key).left < screen * .04f)
+        // Home goes back to the first card, and the dock goes back to its first app, not where it was left.
+        rule.runOnIdle { s.home() }
+        settle()
+        assertEquals(s.first(), s.focusAt)
+        val start = s.rects.getValue(dock.first().key)
+        assertTrue("the dock's first app is off screen after Home: $start", start.left >= screen * .04f)
+    }
+
     @Test fun eightCardsAndTheRowSlidesToTheOneYouPick() {
         suggestions()
         val row = s.tonight()
