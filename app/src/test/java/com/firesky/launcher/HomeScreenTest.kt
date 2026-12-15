@@ -315,7 +315,7 @@ class HomeScreenTest {
         s.kodi = Kodi.Item("Below Zero", "second.mkv", 0.0, 4800.0, s.resume!!.savedAt + 2)
         settle()
         assertEquals("first.mkv", s.playback(first).link)
-        rule.onAllNodesWithText("View on Kodi").assertCountEquals(1)
+        rule.onAllNodesWithText("Play on Kodi").assertCountEquals(1)
     }
 
     @Test fun backFromMoreKeepsTheDockSelectionAndItsOrder() {

@@ -55,11 +55,17 @@ internal fun List<Card>.atHome(): List<Card> {
 /** The music card also uses RESUME, but its media keys belong to the music app. */
 internal val Card.continuing get() = (kind == Kind.RESUME || kind == Kind.KODI) && key != HomeState.MUSIC_CARD
 
-/** The best link the service offers right now, and the title page if it has one. */
-internal class Playback(val link: String?, private val page: String?, private val inProgress: Boolean) {
+/**
+ * The best link the service offers right now, and the title page if it has one.
+ * [plays] is for a link that starts playback rather than showing a page, like a file handed to Kodi.
+ */
+internal class Playback(
+    val link: String?, private val page: String?, private val inProgress: Boolean, private val plays: Boolean = false,
+) {
     fun label(app: String) = when {
         link == null -> "Open $app"
         inProgress && link != page -> "Resume on $app"
+        plays -> "Play on $app"
         else -> "View on $app"
     }
 
@@ -407,7 +413,7 @@ class HomeState {
             val started = item != null && item.progressMs > 0 && (item.durationMs <= 0 || item.progressMs < item.durationMs)
             Playback(item?.linkAt(now), item?.page, inProgress = started)
         }
-        Kind.KODI -> Playback(c.link, null, inProgress = c.progress != null && c.progress > 0f && c.progress < 1f)
+        Kind.KODI -> Playback(c.link, null, inProgress = c.progress != null && c.progress > 0f && c.progress < 1f, plays = true)
         else -> Playback(c.link, c.link, inProgress = false)
     }
 
