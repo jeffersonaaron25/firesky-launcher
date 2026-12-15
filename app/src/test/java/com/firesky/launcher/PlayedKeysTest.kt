@@ -31,7 +31,7 @@ class PlayedKeysTest {
     private val opened = mutableListOf<String>()
     private val s = HomeState()
     private val act = object : Actions {
-        override fun open(c: Card) { opened += c.key; s.opening() }
+        override fun open(c: Card) { s.tryLaunch(c) { opened += c.key; true } }
         override fun amazonHome() {}
     }
 

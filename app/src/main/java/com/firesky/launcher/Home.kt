@@ -251,6 +251,8 @@ private fun handleKey(s: HomeState, act: Actions, e: KeyEvent, fm: FocusManager)
     }
     // The app you picked is still opening, so another OK would open it twice.
     if (isOk(e) && s.launchPending) return true
+    // Once the viewer is navigating again a late report mustn't pull them back.
+    if (!up && !isMedia(e)) s.stopFollowing()
     // The QR pages close with Back (or OK); under them, FireSky's settings have keys of their own.
     if (s.phoneUrl != null || s.guide) {
         if (up && (e.key == Key.Back || e.key == Key.Menu || isOk(e))) { if (s.phoneUrl != null) act.phone(false); s.guide = false; Sfx.back() }
@@ -644,12 +646,13 @@ private fun Screen(s: HomeState, act: Actions) {
     // Back restores the opener. Home and wake discard it along with the old scroll position.
     var beforeAll by remember(s.homeTick) { mutableStateOf<String?>(null) }
     LaunchedEffect(s.allApps) { if (s.allApps) beforeAll = focused.value }
-    LaunchedEffect(keys, s.allApps) {
+    LaunchedEffect(keys, s.allApps, s.resume?.pkg) {
         if (s.allApps || firstKey == null) return@LaunchedEffect
         withFrameNanos { }
         val back = beforeAll?.takeIf { it in keys }
         beforeAll = null
-        focusOn(back ?: if (s.moved && focused.value in keys) focused.value else firstKey)
+        val keep = focused.value?.takeIf { s.moved && it in keys }
+        focusOn(back ?: s.returningKey(tonight, firstKey) ?: keep ?: firstKey)
     }
     LaunchedEffect(s.focusTick) {
         withFrameNanos { }
@@ -950,13 +953,18 @@ private fun Hero(hero: State<Card?>, s: HomeState, now: Long, motion: Boolean) {
             // Points take more room than a meta line, so that card sits a little higher, clear of the row.
             Column(if (card.notes.isNotEmpty()) Modifier.offset(y = -z.d(30)) else Modifier) {
                 val moving = s.moving != null && card.dockId == s.moving
-                val label = if (moving) "Move tile" else card.label
+                // Resume, Play, View or Open says enough on its own for a Continue card.
+                val label = when {
+                    moving -> "Move tile"
+                    card.continuing -> ""
+                    else -> card.label
+                }
                 Row(Modifier.height(z.d(24)), verticalAlignment = Alignment.CenterVertically) {
                     if (label.isNotEmpty()) T(label.uppercase(), 16f, 600, .9f, .14f)
                     // A faded Home still has semantics. Only announce OK while it acts on this card.
                     val onHome = s.plain && s.brief == null && !s.settings && !s.guide && s.phoneUrl == null
                     if (onHome && (card.kind == Kind.TITLE || card.continuing)) {
-                        Spacer(Modifier.width(z.d(20)))
+                        if (label.isNotEmpty()) Spacer(Modifier.width(z.d(20)))
                         Box(
                             Modifier.border(z.d(1.3f), Color.White.copy(alpha = .8f), RoundedCornerShape(z.d(6)))
                                 .padding(horizontal = z.d(6), vertical = z.d(1)),

@@ -34,11 +34,20 @@ class DetailKeysTest {
 
     private val opened = mutableListOf<String>()
     private val trailers = mutableListOf<String>()
+    private var canLaunch = true
     private val s = HomeState()
     private val act = object : Actions {
-        override fun open(c: Card) { opened += c.key; s.opening() }
+        override fun open(c: Card) {
+            s.tryLaunch(c) {
+                val launched = s.playback(c).open({ canLaunch }, { canLaunch })
+                if (launched) opened += c.key
+                launched
+            }
+        }
         override fun amazonHome() {}
-        override fun trailer(c: Card, link: String) { trailers += link }
+        override fun trailer(c: Card, link: String) {
+            s.tryLaunch(c, trailer = true) { trailers += link; true }
+        }
         override suspend fun logo(path: String) = if (path == "/l1.png") android.graphics.Bitmap.createBitmap(500, 100, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap() else null
     }
 
@@ -183,12 +192,51 @@ class DetailKeysTest {
         assertEquals("t-w-ep", s.detail?.card?.key)
     }
 
-    @Test fun aTitleNothingIsKnownAboutCarriesOnToo() {
+    @Test fun playBeforeDetailsArriveOpensTheHighlightedTitle() {
         toTitle(3)
         assertEquals("t-title:t3", s.current)
         press(Key.MediaPlayPause)
         assertNull(s.detail)
-        assertEquals(listOf("t-resume"), opened)
+        assertEquals(listOf("t-title:t3"), opened)
+    }
+
+    @Test fun playOnASuggestionWithOnlyAnAppNeverLaunchesAnotherProvider() {
+        s.apps = s.apps + app("com.amazon.firebat", "Prime Video")
+        s.titles = listOf(Tmdb.Item(3, false, "Show 3", true, "com.amazon.firebat", "/b3.jpg", 99.0, null))
+        settle()
+        toTitle(1); settle()
+        rule.onAllNodesWithText("Open Prime Video").assertCountEquals(1)
+        press(Key.MediaPlay)
+        assertEquals(listOf("t-title:t3"), opened)
+    }
+
+    @Test fun aFailedLaunchLeavesThePageAndButtonReadyForRetry() {
+        toTitle(1)
+        press(Key.MediaPlayPause); settle()
+        press(Key.DirectionRight)
+        val page = s.detail!!
+        canLaunch = false
+        press(Key.MediaPlayPause); settle()
+        assertEquals(page, s.detail)
+        assertFalse(s.launchPending)
+        assertEquals("Couldn't open Show 1", s.toast)
+        assertTrue(opened.isEmpty())
+        canLaunch = true
+        press(Key.MediaPlayPause)
+        assertEquals(listOf("t-title:t1"), opened)
+        assertNull(s.toast)
+        assertNull(s.detail)
+    }
+
+    @Test fun playWhileATrailerOpensDoesntAlsoLaunchTheShow() {
+        toTitle(1)
+        press(Key.MediaPlayPause); settle()
+        press(Key.DirectionRight)
+        press(Key.DirectionCenter)
+        press(Key.MediaPlayPause)
+        assertEquals(1, trailers.size)
+        assertTrue(opened.isEmpty())
+        assertEquals(1, s.detail?.index)
     }
 
     @Test fun okOnACardStillGoesStraightIn() {

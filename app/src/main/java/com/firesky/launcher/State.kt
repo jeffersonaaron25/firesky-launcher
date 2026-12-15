@@ -496,6 +496,22 @@ class HomeState {
 
     /** The tile that has focus right now, for the key handler. */
     var current: String? = null
+    /** A report can replace the selected card before or after the launcher comes back. */
+    private var returning: Card? = null
+
+    fun stopFollowing() { returning = null }
+
+    /** Follow a pick into Continue only when it's the same show on the same service. A bare
+     * app card has no title yet, so it follows the service's own replacement for that card. */
+    fun returningKey(row: List<Card>, first: String): String? {
+        val from = returning ?: return null
+        if (row.any { it.key == from.key && it.pkg == from.pkg }) return from.key
+        val title = detailKey(from)
+        return row.firstOrNull {
+            it.continuing && it.pkg == from.pkg && (from.key == "t-resume" || (title != null && detailKey(it) == title))
+        }?.key ?: first
+    }
+
     /** The tile focus has really reached. [current] changes first, a frame or two before focus follows. */
     var focusAt: String? = null
     /** The dock and the Tonight row as they're shown, so the key handler needn't work them out on every press. */
@@ -556,6 +572,7 @@ class HomeState {
     }
 
     fun home() {
+        stopFollowing()
         reveal = null
         browsing = false
         // The dock and row scroll back to the start. Up and Down must start fresh there too.
@@ -584,7 +601,25 @@ class HomeState {
         lastInput = SystemClock.uptimeMillis()
     }
 
-    fun opening() { openingUntil = SystemClock.uptimeMillis() + OPENING_MS }
+    /** Choosing even the first tile should hold focus there as progress comes in on return. */
+    internal fun tryLaunch(c: Card, trailer: Boolean = false, go: () -> Boolean): Boolean {
+        moved = true
+        if (!go()) {
+            openingUntil = 0
+            toast = if (trailer) "Couldn't open the trailer" else "Couldn't open ${c.title}"
+            return false
+        }
+        openingUntil = SystemClock.uptimeMillis() + OPENING_MS
+        toast = null
+        // Back from YouTube goes to the same trailer button. Only a successful watch closes the page.
+        if (!trailer) {
+            // Play from the dock leaves the dock selected, even though it opens a title.
+            returning = c.takeIf { it.key == current && (it.continuing || it.kind == Kind.TITLE) }
+            detail = null
+            if (c.kind == Kind.TITLE) Passed.opened(c.hideId)
+        }
+        return true
+    }
 
     /** Nothing is open over the home screen. */
     val plain get() = !idle && !allApps && !panel && detail == null && menu == null && moving == null
@@ -592,9 +627,19 @@ class HomeState {
     /** The first card: where Home and waking put you. */
     fun first(): String? = (tonight().firstOrNull() ?: dock().firstOrNull())?.key
 
-    /** The tiles on screen in order, and the one selected: what a picture of the home screen shows. */
-    fun shape(selected: String?): String =
-        (if (wx != null) "wx," else "") + (if (browsing) "more," else "") + tonight().joinToString(",") { it.key } + "|" + dock().joinToString(",") { it.key } + ">" + selected
+    /** Presses on a snapshot can survive a progress update, but a reused tile key can point
+     * to a different app or Kodi file by the time the remote presses are replayed. */
+    fun shape(selected: String?): String {
+        val row = tonight().joinToString(",") { c ->
+            when (c.kind) {
+                Kind.KODI -> c.hideId ?: c.key
+                Kind.RESUME, Kind.TITLE, Kind.USUAL -> "${c.key}:${c.pkg}"
+                else -> c.key
+            }
+        }
+        return (if (wx != null) "wx," else "") + (if (browsing) "more," else "") +
+            row + "|" + dock().joinToString(",") { it.key } + ">" + selected
+    }
 
     fun idleDue(now: Long = SystemClock.uptimeMillis()) =
         shown && !idle && !allApps && !panel && detail == null && menu == null && moving == null && now - lastInput > IDLE_MS

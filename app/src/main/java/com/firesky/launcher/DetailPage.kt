@@ -89,8 +89,8 @@ private fun isPlay(e: KeyEvent) = e.key == Key.MediaPlayPause || e.key == Key.Me
 private fun isOk(e: KeyEvent) = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
 
 /**
- * Play/Pause on the home screen. On a card whose title is known it opens that title's page;
- * without a page it carries on with the selected unfinished title, or the most recent one.
+ * Play/Pause opens the selected title's page when available. While details are missing, use
+ * that title's OK action. From the dock, carry on with the first unfinished title.
  */
 fun playKey(s: HomeState, act: Actions, e: KeyEvent): Boolean {
     if (!isPlay(e)) return false
@@ -100,9 +100,9 @@ fun playKey(s: HomeState, act: Actions, e: KeyEvent): Boolean {
     val row = s.rows.getOrNull(1).orEmpty()
     val selected = row.firstOrNull { it.key == s.current }
     val page = selected?.let(s::detailOf)
-    val going = selected?.takeIf { it.continuing } ?: row.firstOrNull { it.continuing }
+    val going = selected?.takeIf { it.kind == Kind.TITLE || it.continuing } ?: row.firstOrNull { it.continuing }
     when {
-        page != null -> { s.detail = page; Sfx.select() }
+        page != null -> { Passed.opened(page.card.hideId); s.detail = page; Sfx.select() }
         going != null -> { Sfx.select(); act.open(going) }
         else -> Sfx.edge()
     }
@@ -118,11 +118,11 @@ fun detailKey(s: HomeState, act: Actions, d: Detail, e: KeyEvent): Boolean {
             if (to.index == d.index) Sfx.edge() else { s.detail = to; Sfx.move(to.index + 3) }
         }
         e.key == Key.Back -> if (up) { s.detail = null; Sfx.back() }
-        isOk(e) || isPlay(e) -> if (up) {
+        isOk(e) || isPlay(e) -> if (up && !s.launchPending) {
             Sfx.select()
             when (if (isPlay(e)) DetailAct.PLAY else d.acts[d.index]) {
-                // The page closes behind the app, so Home afterwards is the home screen.
-                DetailAct.PLAY -> { s.detail = null; act.open(d.card) }
+                // Keep this page and its selection until the provider accepts the launch.
+                DetailAct.PLAY -> act.open(d.card)
                 // The page stays, so Back from the trailer comes back to it.
                 DetailAct.TRAILER -> d.info.trailerLink?.let { act.trailer(d.card, it) }
                 DetailAct.HIDE -> { val next = s.after(d.card); s.detail = null; s.hide(d.card, next) }

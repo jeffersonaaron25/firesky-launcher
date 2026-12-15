@@ -12,7 +12,9 @@ The release workflow publishes that section as the release notes, and stops if i
 ## Unreleased
 
 - See whether OK resumes, opens a title or opens the app
-- Play respects the unfinished title you picked
+- Play stays with your pick while title details load
+- Come back to the same show as its progress updates
+- Retry from the same spot if an app fails to open
 - Home resets the dock, even from All apps
 - A quick return from an app lets you choose again at once
 
