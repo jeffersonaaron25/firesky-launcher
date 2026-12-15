@@ -84,6 +84,11 @@ android {
     }
 }
 
+// Robolectric downloads its Android jars separately. Use the same Maven Central endpoint as Gradle.
+tasks.withType<Test>().configureEach {
+    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+}
+
 dependencies {
     val bom = platform("androidx.compose:compose-bom:2026.08.00")
     implementation(bom)

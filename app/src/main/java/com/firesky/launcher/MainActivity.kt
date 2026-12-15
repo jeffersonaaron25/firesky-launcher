@@ -248,6 +248,12 @@ class MainActivity : ComponentActivity(), Actions {
         // Brought back by the TV waking up: the rise plays, from the first card.
         val woke = Wake.take()
         if (woke) woke()
+        // A quick trip to the player can skip onRestart and its refresh. Read just the saved
+        // position in that case, and accept late reports for the usual two seconds.
+        if (away && !stopped) {
+            resumeUntil = SystemClock.uptimeMillis() + RESUME_GRACE_MS
+            s.resume = Resume.get(this)
+        }
         s.back()
         when {
             // The rise starts from a frame drawn after this moment, as it always has.
@@ -649,18 +655,12 @@ class MainActivity : ComponentActivity(), Actions {
         }
     }
 
-    override fun trailer(c: Card, link: String) = leave(c) { view(link, YOUTUBE) }
+    override fun trailer(c: Card, link: String) = leave(c, trailer = true) { view(link, YOUTUBE) }
 
     /** Straight into the app: its own screen appears over this one as it starts. */
-    private fun leave(c: Card, go: () -> Boolean) {
-        opened = true
-        s.opening()
-        if (!go()) {
-            s.openingUntil = 0
-            opened = false
-            s.toast = "Couldn't open ${c.title}"
-            return
-        }
+    private fun leave(c: Card, trailer: Boolean = false, go: () -> Boolean) {
+        opened = s.tryLaunch(c, trailer, go)
+        if (!opened) return
         // Some things, like switching input, may never take this screen away.
         lifecycleScope.launch {
             delay(6000)
@@ -682,12 +682,9 @@ class MainActivity : ComponentActivity(), Actions {
 
     override fun open(c: Card) {
         when (c.kind) {
-            // Kodi plays a path handed to it, and offers to resume from its bookmark.
-            Kind.KODI -> leave(c) { view(s.kodi?.path, Kodi.PKG) || launch(Kodi.PKG) }
-            // Straight to the show where the service's own ID is known, otherwise the app.
-            Kind.TITLE -> { Passed.opened(c.hideId); leave(c) { view(c.link, c.pkg) || launch(c.pkg) } }
-            // A named card goes to the show itself; a bare one just opens the app.
-            Kind.RESUME -> leave(c) { view(s.linkFor(c), c.pkg) || launch(c.pkg) }
+            Kind.KODI, Kind.TITLE, Kind.RESUME -> leave(c) {
+                s.playback(c).open({ view(it, c.pkg) }, { launch(c.pkg) })
+            }
             Kind.APP, Kind.USUAL -> leave(c) { launch(c.pkg) }
             Kind.PS5 -> leave(c) { Input.switchTo(this, c.port) }
             Kind.SETTINGS -> if (!HomeKey.openSettings(this)) s.toast = "Couldn't open settings"

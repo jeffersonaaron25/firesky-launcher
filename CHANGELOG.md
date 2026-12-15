@@ -9,6 +9,15 @@ put on a TV between releases (1.2.1, 1.2.2), which the next release always repla
 Before tagging a release, rename **Unreleased** to its version and date, like `## 1.2.0 - 2026-11-20`.
 The release workflow publishes that section as the release notes, and stops if it has none.
 
+## 1.10.0 - 2026-12-15
+
+- See whether OK resumes, opens a title or opens the app
+- Play stays with your pick while title details load
+- Come back to the same show as its progress updates
+- Retry from the same spot if an app fails to open
+- Home resets the dock, even from All apps
+- A quick return from an app lets you choose again at once
+
 ## 1.9.0 - 2026-12-14
 
 - A clearer outline shows which app or title OK will open

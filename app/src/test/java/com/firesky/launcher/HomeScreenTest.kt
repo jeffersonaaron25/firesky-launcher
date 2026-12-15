@@ -41,7 +41,7 @@ class HomeScreenTest {
         override fun open(c: Card) {
             when (c.kind) {
                 Kind.ALL -> s.allApps = true
-                else -> { opened += c.key; s.opening() }
+                else -> s.tryLaunch(c) { opened += c.key; true }
             }
         }
         override fun amazonHome() { amazon++ }
@@ -88,6 +88,120 @@ class HomeScreenTest {
         press(Key.DirectionCenter)
         press(Key.DirectionCenter)
         assertEquals(1, opened.size)
+    }
+
+    @Test fun playWhileAnAppOpensDoesntLaunchItAgain() {
+        press(Key.DirectionCenter)
+        press(Key.MediaPlayPause)
+        assertEquals(listOf("t-resume"), opened)
+    }
+
+    @Test fun aQuickReturnFromAnAppAllowsAnImmediateNewChoice() {
+        press(Key.DirectionCenter)
+        rule.runOnIdle { s.back() }
+        settle(120)
+        press(Key.DirectionDown)
+        press(Key.DirectionCenter)
+        assertEquals(listOf("t-resume", "a-com.netflix.ninja"), opened)
+    }
+
+    @Test fun returningToTheFirstEpisodeKeepsItSelectedWhenAnotherCardArrives() {
+        val at = s.resume!!.savedAt
+        fun episode(minutes: Int) = Watching.Item("com.netflix.ninja", "ep", "Last Light", 2, 4,
+            null, "https://example.org/show", Long.MAX_VALUE, null, minutes * 60_000L, 45 * 60_000L, at)
+        s.watching = listOf(episode(10))
+        settle()
+        assertEquals("t-w-ep", s.focusAt)
+        press(Key.DirectionCenter)
+        rule.runOnIdle {
+            s.back()
+            s.watching = listOf(episode(25))
+            s.resume = Resume.Info("com.amazon.firebat", 180_000, 800_000, at + 1)
+        }
+        settle()
+        assertEquals("t-resume", s.first())
+        assertEquals("t-w-ep", s.focusAt)
+        rule.onAllNodesWithText("S2 E4 · 20 min left", substring = true).assertCountEquals(1)
+        press(Key.DirectionCenter)
+        assertEquals(listOf("t-w-ep", "t-w-ep"), opened)
+        rule.runOnIdle { s.home() }
+        settle()
+        assertEquals("t-resume", s.focusAt)
+    }
+
+    @Test fun oneActionDescribesTheSelectedVideoAndNewKeepsItsCategory() {
+        rule.onAllNodesWithText("RESUME").assertCountEquals(0)
+        rule.onAllNodesWithText("Open Netflix").assertCountEquals(1)
+        s.watching = listOf(Watching.Item("com.netflix.ninja", "ep", "Last Light", 2, 4,
+            null, "https://example.org/show", Long.MAX_VALUE, null, 600_000L, 2_700_000L, s.resume!!.savedAt))
+        suggestions()
+        rule.onAllNodesWithText("CONTINUE").assertCountEquals(0)
+        rule.onAllNodesWithText("Resume on Netflix").assertCountEquals(1)
+        press(Key.DirectionRight); settle()
+        rule.onAllNodesWithText("NEW").assertCountEquals(1)
+    }
+
+    @Test fun theAppCardGivesFocusToItsNamedEpisodeWhenProgressArrives() {
+        val at = s.resume!!.savedAt
+        press(Key.DirectionCenter)
+        rule.runOnIdle {
+            s.watching = listOf(Watching.Item("com.netflix.ninja", "ep", "Last Light", 2, 4,
+                null, null, 0L, null, 600_000L, 2_700_000L, at))
+            // The generic resume key now belongs to another app.
+            s.resume = Resume.Info("com.amazon.firebat", 120_000L, 900_000L, at + 1)
+            s.back()
+        }
+        settle()
+        assertEquals("t-w-ep", s.focusAt)
+        press(Key.DirectionCenter)
+        assertEquals(listOf("t-resume", "t-w-ep"), opened)
+    }
+
+    @Test fun aSuggestionBecomingContinueKeepsTheSameShowSelected() {
+        val at = s.resume!!.savedAt
+        s.resume = Resume.Info("com.amazon.firebat", 120_000L, 900_000L, at + 1)
+        suggestions()
+        press(Key.DirectionRight)
+        assertEquals("t-title:t1", s.focusAt)
+        press(Key.DirectionCenter)
+        rule.runOnIdle {
+            s.shows = mapOf("Show 1" to Shows.Info(1, emptyMap(), null, null))
+            s.watching = listOf(Watching.Item("com.netflix.ninja", "ep", "Show 1", 1, 1,
+                null, null, 0L, null, 600_000L, 2_700_000L, at))
+            s.back()
+        }
+        settle()
+        assertEquals("t-w-ep", s.focusAt)
+        rule.onAllNodesWithText("S1 E1 · 35 min left", substring = true).assertCountEquals(1)
+        press(Key.DirectionDown)
+        val app = s.focusAt
+        suggestions(1)
+        assertEquals(app, s.focusAt)
+    }
+
+    @Test fun aFinishedEpisodeLeavesFocusOnTheNextCard() {
+        suggestions()
+        press(Key.DirectionCenter)
+        rule.runOnIdle {
+            s.resume = null
+            s.back()
+        }
+        settle()
+        assertEquals("t-title:t1", s.focusAt)
+    }
+
+    @Test fun queuedPressesAreUnsafeWhenAnAppOrKodiFilmChangedInPlace() {
+        val at = s.resume!!.savedAt
+        val netflix = s.shape("t-resume")
+        s.resume = Resume.Info("com.amazon.firebat", 60_000, 600_000, at)
+        assertNotEquals(netflix, s.shape("t-resume"))
+        s.apps = s.apps + app(Kodi.PKG, "Kodi", 0xFF176CA5)
+        s.kodi = Kodi.Item("Last Light", "first.mkv", 600.0, 4800.0, at + 1)
+        val film = s.shape("t-kodi")
+        s.kodi = Kodi.Item("Last Light", "first.mkv", 900.0, 4800.0, at + 2)
+        assertEquals(film, s.shape("t-kodi"))
+        s.kodi = Kodi.Item("Below Zero", "second.mkv", 600.0, 4800.0, at + 3)
+        assertNotEquals(film, s.shape("t-kodi"))
     }
 
     @Test fun okWorksAgainOnceTheAppHasHadTimeToOpen() {
@@ -279,6 +393,28 @@ class HomeScreenTest {
         rule.onAllNodesWithText("1 h left · ends ", substring = true).assertCountEquals(1)
         press(Key.DirectionRight); press(Key.DirectionCenter)
         assertEquals(listOf("t-resume"), opened)
+    }
+
+    @Test fun playOnTheSecondUnfinishedTitleOpensThatTitle() {
+        s.apps = s.apps + app(Kodi.PKG, "Kodi", 0xFF176CA5)
+        s.kodi = Kodi.Item("Last Light", "movie", 1200.0, 4800.0, s.resume!!.savedAt - 1)
+        settle()
+        press(Key.DirectionRight)
+        assertEquals("t-kodi", s.focusAt)
+        press(Key.MediaPlay)
+        assertEquals(listOf("t-kodi"), opened)
+    }
+
+    @Test fun kodiKeepsThePathOfTheSelectedFilmAndOnlyOffersResumeForABookmark() {
+        s.apps = s.apps + app(Kodi.PKG, "Kodi", 0xFF176CA5)
+        s.kodi = Kodi.Item("Last Light", "first.mkv", 1200.0, 4800.0, s.resume!!.savedAt + 1)
+        settle()
+        rule.onAllNodesWithText("Resume on Kodi").assertCountEquals(1)
+        val first = s.rows[1].first()
+        s.kodi = Kodi.Item("Below Zero", "second.mkv", 0.0, 4800.0, s.resume!!.savedAt + 2)
+        settle()
+        assertEquals("first.mkv", s.playback(first).link)
+        rule.onAllNodesWithText("Play on Kodi").assertCountEquals(1)
     }
 
     @Test fun backFromMoreKeepsTheDockSelectionAndItsOrder() {
@@ -478,6 +614,14 @@ class HomeScreenTest {
         assertTrue(opened.isEmpty())
     }
 
+    @Test fun theCardStopsAdvertisingOkWhileItsMenuHasTheRemote() {
+        rule.onAllNodesWithText("Open Netflix").assertCountEquals(1)
+        press(Key.Menu); settle()
+        rule.onAllNodesWithText("Open Netflix").assertCountEquals(0)
+        press(Key.Back); settle()
+        rule.onAllNodesWithText("Open Netflix").assertCountEquals(1)
+    }
+
     @Test fun wakingFromIdleKeepsTheSelectedAppAndConsumesTheFirstOk() {
         press(Key.DirectionDown)
         press(Key.DirectionRight)
@@ -506,7 +650,7 @@ class HomeScreenTest {
         assertTrue(s.panel)
     }
 
-    @Test fun aFullDockKeepsTheSelectedTileInViewEvenAfterMovingIt() {
+    private fun fillDock() {
         s.apps = Prefs.DEFAULT_DOCK.map { app(it, it.substringAfterLast('.'), 0xff004082) }
         repeat(4) { i ->
             val pkg = "extra$i"
@@ -514,6 +658,10 @@ class HomeScreenTest {
             s.addToDock(pkg)
         }
         settle()
+    }
+
+    @Test fun aFullDockKeepsTheSelectedTileInViewEvenAfterMovingIt() {
+        fillDock()
         val screen = rule.onRoot().fetchSemanticsNode().size.width
         fun visible(key: String) {
             settle()
@@ -543,13 +691,7 @@ class HomeScreenTest {
     }
 
     @Test fun homeShowsAFullDockFromItsStartAgain() {
-        s.apps = Prefs.DEFAULT_DOCK.map { app(it, it.substringAfterLast('.'), 0xff004082) }
-        repeat(4) { i ->
-            val pkg = "extra$i"
-            s.apps = s.apps + app(pkg, pkg, 0xff932051)
-            s.addToDock(pkg)
-        }
-        settle()
+        fillDock()
         val screen = rule.onRoot().fetchSemanticsNode().size.width
         val dock = s.dock()
         press(Key.DirectionDown)
@@ -563,6 +705,36 @@ class HomeScreenTest {
         assertEquals(s.first(), s.focusAt)
         val start = s.rects.getValue(dock.first().key)
         assertTrue("the dock's first app is off screen after Home: $start", start.left >= screen * .04f)
+    }
+
+    @Test fun downAfterHomeOrWakeStartsWhereItDidOnAFreshDock() {
+        fillDock()
+        val screen = rule.onRoot().fetchSemanticsNode().size.width
+        val dock = s.dock()
+        press(Key.DirectionDown)
+        val start = s.focusAt
+        for (reset in listOf(s::home, s::woke)) {
+            repeat(dock.size) { press(Key.DirectionRight) }
+            assertEquals(dock.last().key, s.focusAt)
+            press(Key.DirectionUp)
+            rule.runOnIdle { reset() }
+            settle()
+            press(Key.DirectionDown); settle()
+            assertEquals(start, s.focusAt)
+            assertTrue(s.rects.getValue(dock.first().key).left >= screen * .04f)
+        }
+    }
+
+    @Test fun homeFromAllAppsStartsOnTheFirstCard() {
+        press(Key.DirectionDown)
+        repeat(s.dock().size) { press(Key.DirectionRight) }
+        press(Key.DirectionCenter); settle()
+        assertTrue(s.allApps)
+        rule.runOnIdle { s.home() }
+        settle()
+        assertEquals("t-resume", s.focusAt)
+        press(Key.DirectionCenter)
+        assertEquals(listOf("t-resume"), opened)
     }
 
     @Test fun eightCardsAndTheRowSlidesToTheOneYouPick() {

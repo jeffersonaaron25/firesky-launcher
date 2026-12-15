@@ -34,11 +34,20 @@ class DetailKeysTest {
 
     private val opened = mutableListOf<String>()
     private val trailers = mutableListOf<String>()
+    private var canLaunch = true
     private val s = HomeState()
     private val act = object : Actions {
-        override fun open(c: Card) { opened += c.key; s.opening() }
+        override fun open(c: Card) {
+            s.tryLaunch(c) {
+                val launched = s.playback(c).open({ canLaunch }, { canLaunch })
+                if (launched) opened += c.key
+                launched
+            }
+        }
         override fun amazonHome() {}
-        override fun trailer(c: Card, link: String) { trailers += link }
+        override fun trailer(c: Card, link: String) {
+            s.tryLaunch(c, trailer = true) { trailers += link; true }
+        }
         override suspend fun logo(path: String) = if (path == "/l1.png") android.graphics.Bitmap.createBitmap(500, 100, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap() else null
     }
 
@@ -72,6 +81,13 @@ class DetailKeysTest {
     /** The row is the paused Netflix, then the three titles. */
     private fun toTitle(n: Int) = repeat(n) { press(Key.DirectionRight) }
 
+    /** With the page up, only its button should describe OK. Home is still drawn behind it. */
+    private fun expectPageAction(label: String) {
+        val action = rule.onAllNodesWithText(label).fetchSemanticsNodes().single().boundsInRoot
+        val screen = rule.onRoot().fetchSemanticsNode().size
+        assertTrue("$label isn't on the bottom bar: $action", action.top > screen.height * .75f && action.bottom < screen.height)
+    }
+
     @Test fun playOnATitleOpensItsPage() {
         toTitle(1)
         assertEquals("t-title:t1", s.current)
@@ -80,7 +96,8 @@ class DetailKeysTest {
         assertEquals(listOf(DetailAct.PLAY, DetailAct.TRAILER, DetailAct.LIKED, DetailAct.DISLIKED, DetailAct.HIDE), s.detail!!.acts)
         assertTrue(opened.isEmpty())
         rule.onAllNodesWithText("What Show 1 is about.").assertCountEquals(1)
-        rule.onAllNodesWithText("▶  Play on Netflix").assertCountEquals(1)
+        // This link is to the title, so we can say where it opens but can't promise playback.
+        expectPageAction("View on Netflix")
         assertFalse(s.plain)
         // All five buttons fit across the screen, the last included.
         val screen = rule.onRoot().fetchSemanticsNode().size.width
@@ -125,12 +142,101 @@ class DetailKeysTest {
         assertEquals(listOf("t-resume"), opened)
     }
 
-    @Test fun aTitleNothingIsKnownAboutCarriesOnToo() {
+    @Test fun theSelectedTitleAndItsPageFollowTheCurrentNetflixLink() {
+        val pkg = "com.netflix.ninja"
+        fun episode(link: String?, until: Long, page: String?) = Watching.Item(
+            pkg, "ep", "Show 2", 1, 4, null, link, until, page, 600_000, 1_800_000, System.currentTimeMillis(),
+        )
+        val page = "https://www.netflix.com/title/2"
+        val link = "https://www.netflix.com/deeplink?episode=4"
+        s.shows = mapOf("Show 2" to Shows.Info(2, emptyMap(), null, null))
+        s.watching = listOf(episode(link, Long.MAX_VALUE, page))
+        settle()
+        assertEquals("t-w-ep", s.focusAt)
+        rule.onAllNodesWithText("Resume on Netflix").assertCountEquals(1)
+        press(Key.MediaPlayPause); settle()
+        assertEquals("Show 2", s.detail?.info?.title)
+        expectPageAction("Resume on Netflix")
+        s.watching = listOf(episode(link, 1L, page))
+        settle()
+        expectPageAction("View on Netflix")
+        s.watching = listOf(episode(null, 0L, null))
+        settle()
+        expectPageAction("Open Netflix")
+        press(Key.Back); settle()
+        assertEquals("t-w-ep", s.focusAt)
+        press(Key.DirectionCenter)
+        assertEquals(listOf("t-w-ep"), opened)
+    }
+
+    @Test fun theAppAloneNeverPromisesPlayback() {
+        rule.onAllNodesWithText("Open Netflix").assertCountEquals(1)
+        s.titles = listOf(Tmdb.Item(1, false, "Show 1", true, "com.netflix.ninja", "/b1.jpg", 99.0, null))
+        settle()
+        toTitle(1)
+        press(Key.MediaPlayPause); settle()
+        expectPageAction("Open Netflix")
+    }
+
+    @Test fun theLinkCanExpireWhileTheTitlePageStaysOpen() {
+        s.shows = mapOf("Show 2" to Shows.Info(2, emptyMap(), null, null))
+        val now = System.currentTimeMillis()
+        s.watching = listOf(Watching.Item("com.netflix.ninja", "ep", "Show 2", 1, 4, null,
+            "https://www.netflix.com/deeplink?episode=4", now + 10_000L, "https://www.netflix.com/title/2",
+            600_000, 1_800_000, now))
+        settle()
+        press(Key.MediaPlayPause); settle()
+        expectPageAction("Resume on Netflix")
+        settle(11_000)
+        expectPageAction("View on Netflix")
+        assertEquals("t-w-ep", s.detail?.card?.key)
+    }
+
+    @Test fun playBeforeDetailsArriveOpensTheHighlightedTitle() {
         toTitle(3)
         assertEquals("t-title:t3", s.current)
         press(Key.MediaPlayPause)
         assertNull(s.detail)
-        assertEquals(listOf("t-resume"), opened)
+        assertEquals(listOf("t-title:t3"), opened)
+    }
+
+    @Test fun playOnASuggestionWithOnlyAnAppNeverLaunchesAnotherProvider() {
+        s.apps = s.apps + app("com.amazon.firebat", "Prime Video")
+        s.titles = listOf(Tmdb.Item(3, false, "Show 3", true, "com.amazon.firebat", "/b3.jpg", 99.0, null))
+        settle()
+        toTitle(1); settle()
+        rule.onAllNodesWithText("Open Prime Video").assertCountEquals(1)
+        press(Key.MediaPlay)
+        assertEquals(listOf("t-title:t3"), opened)
+    }
+
+    @Test fun aFailedLaunchLeavesThePageAndButtonReadyForRetry() {
+        toTitle(1)
+        press(Key.MediaPlayPause); settle()
+        press(Key.DirectionRight)
+        val page = s.detail!!
+        canLaunch = false
+        press(Key.MediaPlayPause); settle()
+        assertEquals(page, s.detail)
+        assertFalse(s.launchPending)
+        assertEquals("Couldn't open Show 1", s.toast)
+        assertTrue(opened.isEmpty())
+        canLaunch = true
+        press(Key.MediaPlayPause)
+        assertEquals(listOf("t-title:t1"), opened)
+        assertNull(s.toast)
+        assertNull(s.detail)
+    }
+
+    @Test fun playWhileATrailerOpensDoesntAlsoLaunchTheShow() {
+        toTitle(1)
+        press(Key.MediaPlayPause); settle()
+        press(Key.DirectionRight)
+        press(Key.DirectionCenter)
+        press(Key.MediaPlayPause)
+        assertEquals(1, trailers.size)
+        assertTrue(opened.isEmpty())
+        assertEquals(1, s.detail?.index)
     }
 
     @Test fun okOnACardStillGoesStraightIn() {

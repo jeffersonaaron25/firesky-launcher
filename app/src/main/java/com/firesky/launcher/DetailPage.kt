@@ -89,18 +89,20 @@ private fun isPlay(e: KeyEvent) = e.key == Key.MediaPlayPause || e.key == Key.Me
 private fun isOk(e: KeyEvent) = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
 
 /**
- * Play/Pause on the home screen. On a card whose title is known it opens that title's page;
- * anywhere else it carries on with whatever you were last watching. Returns false for other keys.
+ * Play/Pause opens the selected title's page when available. While details are missing, use
+ * that title's OK action. From the dock, carry on with the first unfinished title.
  */
 fun playKey(s: HomeState, act: Actions, e: KeyEvent): Boolean {
     if (!isPlay(e)) return false
     // On the music's card, Play is the music's: it goes on to the app playing it.
     if (s.current == HomeState.MUSIC_CARD && s.music != null) return false
-    if (e.type != KeyEventType.KeyUp || s.allApps) return true
-    val page = s.rows.flatten().firstOrNull { it.key == s.current }?.let(s::detailOf)
-    val going = s.rows.getOrNull(1)?.firstOrNull { (it.kind == Kind.RESUME || it.kind == Kind.KODI) && it.key != HomeState.MUSIC_CARD }
+    if (e.type != KeyEventType.KeyUp || s.allApps || s.launchPending) return true
+    val row = s.rows.getOrNull(1).orEmpty()
+    val selected = row.firstOrNull { it.key == s.current }
+    val page = selected?.let(s::detailOf)
+    val going = selected?.takeIf { it.kind == Kind.TITLE || it.continuing } ?: row.firstOrNull { it.continuing }
     when {
-        page != null -> { s.detail = page; Sfx.select() }
+        page != null -> { Passed.opened(page.card.hideId); s.detail = page; Sfx.select() }
         going != null -> { Sfx.select(); act.open(going) }
         else -> Sfx.edge()
     }
@@ -116,11 +118,11 @@ fun detailKey(s: HomeState, act: Actions, d: Detail, e: KeyEvent): Boolean {
             if (to.index == d.index) Sfx.edge() else { s.detail = to; Sfx.move(to.index + 3) }
         }
         e.key == Key.Back -> if (up) { s.detail = null; Sfx.back() }
-        isOk(e) || isPlay(e) -> if (up) {
+        isOk(e) || isPlay(e) -> if (up && !s.launchPending) {
             Sfx.select()
             when (if (isPlay(e)) DetailAct.PLAY else d.acts[d.index]) {
-                // The page closes behind the app, so Home afterwards is the home screen.
-                DetailAct.PLAY -> { s.detail = null; act.open(d.card) }
+                // Keep this page and its selection until the provider accepts the launch.
+                DetailAct.PLAY -> act.open(d.card)
                 // The page stays, so Back from the trailer comes back to it.
                 DetailAct.TRAILER -> d.info.trailerLink?.let { act.trailer(d.card, it) }
                 DetailAct.HIDE -> { val next = s.after(d.card); s.detail = null; s.hide(d.card, next) }
@@ -150,7 +152,7 @@ fun DetailLayer(s: HomeState, act: Actions) {
         val logo by produceState<ImageBitmap?>(null, p.info.logo) { value = p.info.logo?.let { act.logo(it) } }
         val rise = remember(p.card.key) { Animatable(0f) }
         LaunchedEffect(p.card.key) { rise.animateTo(1f, tween(RISE_MS, easing = FastOutSlowInEasing)) }
-        DetailPage(p, art, s.app(p.card.pkg)?.label.orEmpty(), s.linkFor(p.card) != null, s.wx?.sun ?: Sky.DEFAULT_SUN, rise.value, lift = s.live?.lift ?: 0f, logo = logo)
+        DetailPage(p, art, s.playbackLabel(p.card), s.wx?.sun ?: Sky.DEFAULT_SUN, rise.value, lift = s.live?.lift ?: 0f, logo = logo)
     }
 }
 
@@ -312,13 +314,12 @@ private fun windowsOf(p: Places.Land, hz: Float, lit: Float): List<Path?> = List
  * stays exactly where the home screen had it, its picture becomes the sky, its score hangs where
  * the clock was, as a moon as full as the score is high, and the dock becomes what you can do.
  *
- * [service] is the app it plays in. [direct] is whether Play lands on the title itself; without a
- * link of its own the tile can only open the app, and says so. [minute] fixes the hour's light,
+ * [action] says where OK on the first button goes. [minute] fixes the hour's light,
  * for tests; left out, it's now.
  */
 @Composable
 fun DetailPage(
-    d: Detail, art: ImageBitmap?, service: String, direct: Boolean, sun: Sun = Sky.DEFAULT_SUN, rise: Float = 1f, minute: Float? = null, lift: Float = 0f,
+    d: Detail, art: ImageBitmap?, action: String, sun: Sun = Sky.DEFAULT_SUN, rise: Float = 1f, minute: Float? = null, lift: Float = 0f,
     logo: ImageBitmap? = null,
 ) {
     val z = LocalDz.current
@@ -371,7 +372,7 @@ fun DetailPage(
                     Lines(i.overview, 22f, 400, .9f, 3, 1.38f)
                 }
                 // Partway through a show, the card already knows where you are and when this episode ends.
-                val going = c.meta.takeIf { c.kind == Kind.RESUME && it.isNotEmpty() && it != service }
+                val going = c.meta.takeIf { c.kind == Kind.RESUME && it.isNotEmpty() }
                     ?.let { m -> listOf(m, c.sub.substringBefore(" · ")).filter { it.isNotEmpty() }.joinToString(" · ") }
                 (going ?: Details.tonight(i, System.currentTimeMillis()))?.let {
                     Spacer(Modifier.height(z.d(16)))
@@ -396,7 +397,7 @@ fun DetailPage(
             d.acts.forEachIndexed { n, act ->
                 ActTile(
                     when (act) {
-                        DetailAct.PLAY -> if (direct) "▶  Play on $service" else "▶  Open $service"
+                        DetailAct.PLAY -> action
                         DetailAct.TRAILER -> "Trailer"
                         DetailAct.LIKED -> MenuAct.LIKED.label
                         DetailAct.DISLIKED -> MenuAct.DISLIKED.label
