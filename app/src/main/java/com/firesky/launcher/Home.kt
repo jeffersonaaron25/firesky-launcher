@@ -162,7 +162,7 @@ interface Actions {
     /** The full-size picture for a title's page. Null leaves the card's own smaller one. */
     suspend fun art(c: Card): ImageBitmap? = null
     /** A title's own lettering, from its TMDB [path]. Null keeps the name in type. */
-    suspend fun logo(path: String): ImageBitmap? = null
+    suspend fun logo(path: String, cachedOnly: Boolean = false): ImageBitmap? = null
 }
 
 /** Everything is laid out in the mock's 1280x720 design units and scaled to the screen. */
@@ -879,7 +879,7 @@ private fun Screen(s: HomeState, act: Actions) {
         )
 
         if (s.allApps) AllApps(s, act, allTile)
-        if (chooser != null && s.detail == null) FinishByScreen(s, chooser, choiceNow)
+        if (chooser != null && s.detail == null) FinishByScreen(s, chooser, choiceNow, act)
         Menu(s)
         Panel(s)
         DetailLayer(s, act)

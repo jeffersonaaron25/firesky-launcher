@@ -154,6 +154,9 @@ object Tmdb {
     private fun cacheFile(ctx: Context) = File(ctx.filesDir, "titles.json")
     private fun artDir(ctx: Context) = File(ctx.filesDir, "art").apply { mkdirs() }
 
+    /** A preview may use a completed download, never a partial file or a network request. */
+    fun cachedArt(ctx: Context, name: String) = File(artDir(ctx), name).takeIf { it.isFile }
+
     private fun toJson(items: List<Item>) = JSONArray().apply {
         items.forEach {
             put(JSONObject().put("id", it.id).put("movie", it.movie).put("title", it.title).put("new", it.isNew)

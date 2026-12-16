@@ -46,7 +46,7 @@ No ads, no sponsored rows, no account. It learns your habits on the TV and keeps
 - **OK for info, Play/Pause to watch.** On Home and in Finish by, OK shows what FireSky knows about a title, even while details load. Play/Pause takes you straight to the service. **Resume on** uses a link for a title in progress or a Kodi bookmark. **Play on** starts a Kodi film you haven’t begun, **View on** opens the title and **Open** starts the app. The app decides whether playback starts straight away. If the app fails to open, you can retry from the same spot.
 - **Learn how to use FireSky.** At the first tile, press **Left** when the invitation appears to see a one-screen remote guide. Press **Back** on the invitation to dismiss it, or **OK** on **Done** in the guide. Either choice hides the invitation permanently on this TV. You can always reopen the guide in **FireSky settings**.
 - **One featured suggestion.** Your unfinished titles and new episodes stay in view. When there's more to browse, press **Right** on the suggestion to see the rest, then **Back** to return to the short row. Highlight a film to see when it would end, or a show for the typical episode length, when known.
-- **Finish by…** Hold **OK** on a film or show and choose when you'd like to finish. FireSky suggests one title at a time and previews the sky at the end. The clock still shows the time now.
+- **Finish by…** Hold **OK** on a film or show and choose when you'd like to finish. FireSky shows one match with its estimated end time, up to two genres, a short synopsis and a thumbnail when available. The sky previews the end of the title. The clock still shows the time now.
 - **Not tonight.** Set a suggestion aside until 4 a.m. local time without teaching FireSky you disliked it. Press **Back** while the message is up to undo.
 - **Usually now** shows the app you tend to open at this hour when there's nothing to resume. FireSky learns this on the TV.
 - **New on your apps:** new and trending films and shows on the services you have installed, plus new episodes and seasons of what you watch. Optional; needs a free TMDB key.
@@ -63,9 +63,9 @@ No ads, no sponsored rows, no account. It learns your habits on the TV and keeps
 
 ## Screenshots
 
-![Finish by showing a film, its estimated end time and the remote shortcuts](docs/screenshots/finish-by.jpg)
+![Finish by showing a film, its genres, synopsis, thumbnail and estimated end time](docs/screenshots/finish-by.jpg)
 
-*Finish by in a Compose test with a sample film and FireSky's painted night sky.*
+*Finish by in a Compose test with a sample film, title art and FireSky’s painted night sky. [See an episode in progress](docs/screenshots/finish-by-episode.jpg).*
 
 ![Continue watching with shortcuts for Info, Resume on Orchard and Options](docs/screenshots/tonight.jpg)
 
@@ -202,7 +202,7 @@ The page your phone opens from the QR code walks through this too.
 
 When you return from a show, FireSky keeps it selected as your progress updates. If a suggestion becomes a Continue card, FireSky follows it when it can match the show and service. Once you move the selection, it stays with your choice.
 
-**How Finish by chooses.** FireSky looks on the TV for titles with a known running time. It tries what you're partway through first, then new episodes and suggestions. A new episode needs its own length. A typical episode length or a progress report that only names an app isn't enough. Named titles with progress and duration work without a TMDB key. Films and new episodes from TMDB use details FireSky already has.
+**How Finish by chooses.** FireSky looks on the TV for titles with a known running time. It tries what you're partway through first, then new episodes and suggestions. A new episode needs its own length. A typical episode length or a progress report that only names an app isn't enough. Named titles with progress and duration work without a TMDB key. Films and new episodes from TMDB use details FireSky already has. The preview uses cached artwork and shows the name in plain text when readable title art is missing. An episode may use the series synopsis and picture, while its finish time comes from the episode itself.
 
 The estimate leaves three minutes to get started. Ads, pauses and time spent in an app can change when you finish. If nothing fits, **OK** can try a later time. You'll see the new choice before anything opens. **Back** leaves the time choice behind.
 

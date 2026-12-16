@@ -48,7 +48,7 @@ class DetailKeysTest {
         override fun trailer(c: Card, link: String) {
             s.tryLaunch(c, trailer = true) { trailers += link; true }
         }
-        override suspend fun logo(path: String) = if (path == "/l1.png") android.graphics.Bitmap.createBitmap(500, 100, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap() else null
+        override suspend fun logo(path: String, cachedOnly: Boolean) = if (path == "/l1.png") android.graphics.Bitmap.createBitmap(500, 100, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap() else null
     }
 
     private fun app(pkg: String, label: String) = AppEntry(pkg, label, Intent(), null, null, Color(0xFF808080))

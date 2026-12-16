@@ -1,5 +1,6 @@
 package com.firesky.launcher
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -11,19 +12,98 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.delay
+
+/** New episodes share their show's art. Don't borrow a picture from an unrelated Continue card. */
+private fun HomeState.thumbnail(c: Card, key: String?): ImageBitmap? {
+    if (c.kind == Kind.KODI && kodi?.path != c.link) return null
+    thumbs[c.key]?.let { return it }
+    if (key == null) return null
+    thumbs["t-$key"]?.let { return it }
+    if (!c.key.startsWith("t-new-")) return null
+    return watching.firstNotNullOfOrNull { w ->
+        if (w.pkg == c.pkg && w.season != null && shows[w.title]?.id?.let { Details.key(false, it) } == key) thumbs[w.key] else null
+    }
+}
+
+@Composable
+private fun PreviewTitle(c: Card, path: String?, act: Actions) {
+    val z = LocalDz.current
+    // A new choice starts with its own name. Changing the time quickly doesn't decode a run of logos.
+    val logo = if (path == null) null else key(c.key, path) {
+        val image by produceState<ImageBitmap?>(null) {
+            delay(180)
+            value = act.logo(path, cachedOnly = true)
+        }
+        image
+    }
+    val long = c.title.length > 26
+    val size = when {
+        long -> 41f
+        c.title.length > 20 -> 51f
+        else -> 62f
+    }
+    Box(Modifier.height(z.d(if (long) 104 else 84)), contentAlignment = Alignment.CenterStart) {
+        if (logo != null) TitleLogo(logo, c.title, 480f, 78f)
+        else T(c.title, size, 600, spacing = -.03f, lines = if (long) 2 else 1)
+    }
+}
+
+/** Just enough to choose. The runtime always belongs to this choice, never to the show's overview. */
+@Composable
+private fun MatchPreview(s: HomeState, pick: Choice, end: Long, act: Actions, warm: Color) {
+    val z = LocalDz.current
+    val c = pick.card
+    val key = s.detailKey(c)
+    val info = key?.let(s.details::get)
+    val thumb = s.thumbnail(c, key)
+    val genres = info?.genres.orEmpty().filter { it.isNotBlank() }.take(2)
+    val tags = listOfNotNull(c.label, pick.episode) + genres
+    val story = info?.overview.orEmpty().ifBlank { c.why.ifBlank { c.sub } }
+    val mins = (pick.ms + 59_999) / 60_000
+    val left = if (c.progress != null) " left" else ""
+    // Keep the actions and time strip anchored when the synopsis, picture or lettering changes.
+    Row(Modifier.fillMaxWidth().height(z.d(292)), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            T(tags.joinToString("  ·  "), 22f, 500, color = warm)
+            Spacer(Modifier.height(z.d(6)))
+            PreviewTitle(c, info?.logo, act)
+            Spacer(Modifier.height(z.d(6)))
+            T("$mins min$left  ·  Ends around ${timeAt(end)}", 26f, 500)
+            if (story.isNotBlank()) {
+                Spacer(Modifier.height(z.d(14)))
+                Box(Modifier.widthIn(max = z.d(690))) { Synopsis(story, height = 1.26f) }
+            }
+        }
+        if (thumb != null) {
+            Spacer(Modifier.width(z.d(56)))
+            val frame = RoundedCornerShape(z.d(20))
+            Image(thumb, null, Modifier.size(z.d(400), z.d(225)).clip(frame)
+                .border(z.d(1), Color(0x40FFFFFF), frame), contentScale = ContentScale.Crop)
+        }
+    }
+}
 
 /** Only this screen uses the time at the end of the title. The clock still says what time it is. */
 @Composable
-internal fun FinishByScreen(s: HomeState, f: FinishBy, now: Long) {
+internal fun FinishByScreen(s: HomeState, f: FinishBy, now: Long, act: Actions) {
     val z = LocalDz.current
     val pick = f.selected
     val end = pick?.let { now + it.ms }
@@ -40,24 +120,21 @@ internal fun FinishByScreen(s: HomeState, f: FinishBy, now: Long) {
             Spacer(Modifier.weight(1f))
             T("Now   ${timeAt(now)}", 29f, 500)
         }
-        Column(Modifier.align(Alignment.CenterStart).padding(bottom = z.d(44)).widthIn(max = z.d(930))) {
-            val tag = pick?.let { listOfNotNull(it.card.label, it.episode).joinToString("  ·  ") }
-            T(tag ?: "Tonight", 25f, 500, color = warm)
-            Spacer(Modifier.height(z.d(6)))
-            val title = pick?.card?.title ?: if (f.shortest == null) "No known running times" else "No match by ${timeAt(f.deadline)}"
-            T(title, if (title.length > 22) 52f else 73f, 600, spacing = -.03f, lines = 2)
-            Spacer(Modifier.height(z.d(10)))
-            val timing = when {
-                pick != null && end != null -> {
-                    val mins = (pick.ms + 59_999) / 60_000
-                    val left = if (pick.card.progress != null) " left" else ""
-                    "$mins min$left  ·  Ends around ${timeAt(end)}"
-                }
-                f.shortest != null -> "Earliest finish around ${timeAt(now + f.shortest)}"
-                else -> "Try again when an app shares a running time."
+        Column(Modifier.align(Alignment.CenterStart).padding(bottom = z.d(if (pick == null) 44 else 88))) {
+            if (pick != null && end != null) {
+                MatchPreview(s, pick, end, act, warm)
+                Spacer(Modifier.height(z.d(16)))
+            } else {
+                T("Tonight", 25f, 500, color = warm)
+                Spacer(Modifier.height(z.d(6)))
+                val title = if (f.shortest == null) "No known running times" else "No match by ${timeAt(f.deadline)}"
+                T(title, 73f, 600, spacing = -.03f)
+                Spacer(Modifier.height(z.d(10)))
+                val timing = if (f.shortest != null) "Earliest finish around ${timeAt(now + f.shortest)}"
+                    else "Try again when an app shares a running time."
+                T(timing, 27f, 400, .95f)
+                Spacer(Modifier.height(z.d(32)))
             }
-            T(timing, 27f, 400, .95f)
-            Spacer(Modifier.height(z.d(32)))
             Row(horizontalArrangement = Arrangement.spacedBy(z.d(18)), verticalAlignment = Alignment.CenterVertically) {
                 val action = when {
                     pick != null && !pick.fits(now, f.deadline) -> "Check again"

@@ -179,17 +179,25 @@ private const val W = 1280f
 private const val H = 720f
 private val WARM = Color(0xFFFFC27A)
 
-/** Text that wraps, for the description. */
+/** Keep the title's proportions, whether on a full page or beside a preview. */
 @Composable
-private fun Lines(text: String, size: Float, weight: Int, alpha: Float, lines: Int, height: Float, modifier: Modifier = Modifier) {
+internal fun TitleLogo(logo: ImageBitmap, title: String, maxWidth: Float, maxHeight: Float) {
+    val z = LocalDz.current
+    val aspect = logo.width.toFloat() / logo.height.coerceAtLeast(1)
+    val w = minOf(maxWidth, maxHeight * aspect)
+    Image(logo, title, Modifier.size(z.d(w), z.d(w / aspect)), contentScale = ContentScale.Fit, alignment = Alignment.CenterStart)
+}
+
+@Composable
+internal fun Synopsis(text: String, height: Float = 1.38f) {
     val z = LocalDz.current
     BasicText(
-        text, modifier,
+        text,
         style = TextStyle(
-            color = Color.White.copy(alpha = alpha), fontSize = z.sp(size), fontFamily = Outfit,
-            fontWeight = FontWeight(weight), lineHeight = z.sp(size * height),
+            color = Color.White.copy(alpha = .9f), fontSize = z.sp(22f), fontFamily = Outfit,
+            fontWeight = FontWeight.Normal, lineHeight = z.sp(22f * height),
         ),
-        maxLines = lines, overflow = TextOverflow.Ellipsis,
+        maxLines = 3, overflow = TextOverflow.Ellipsis,
     )
 }
 
@@ -366,11 +374,7 @@ fun DetailPage(
                 // The title's own lettering once it's read, faded in over the name set in type.
                 Crossfade(logo, animationSpec = tween(320), label = "logo") { l ->
                     if (l == null) T(i.title, 74f, 600, spacing = -.025f)
-                    else {
-                        val aspect = l.width.toFloat() / l.height.coerceAtLeast(1)
-                        val w = minOf(LOGO_W, LOGO_H * aspect)
-                        Image(l, i.title, Modifier.size(z.d(w), z.d(w / aspect)), contentScale = ContentScale.Fit, alignment = Alignment.CenterStart)
-                    }
+                    else TitleLogo(l, i.title, LOGO_W, LOGO_H)
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(z.d(14))) {
@@ -385,7 +389,7 @@ fun DetailPage(
             Column(Modifier.width(z.d(700)).graphicsLayer { alpha = rise; translationY = z.px(14f) * (1 - rise) }) {
                 if (i.overview.isNotEmpty()) {
                     Spacer(Modifier.height(z.d(26)))
-                    Lines(i.overview, 22f, 400, .9f, 3, 1.38f)
+                    Synopsis(i.overview)
                 }
                 // Partway through a show, the card already knows where you are and when this episode ends.
                 val going = c.meta.takeIf { c.continuing && it.isNotEmpty() }
