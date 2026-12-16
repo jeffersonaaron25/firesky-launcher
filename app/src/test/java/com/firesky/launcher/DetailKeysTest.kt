@@ -313,7 +313,7 @@ class DetailKeysTest {
     @Test fun theOptionsMenuOffersDetailsLast() {
         toTitle(1)
         press(Key.Menu); settle()
-        assertEquals(listOf(MenuAct.NOT_INTERESTED, MenuAct.LIKED, MenuAct.DISLIKED, MenuAct.DETAILS), s.menu!!.items)
+        assertEquals(listOf(MenuAct.FINISH_BY, MenuAct.NOT_TONIGHT, MenuAct.NOT_INTERESTED, MenuAct.LIKED, MenuAct.DISLIKED, MenuAct.DETAILS), s.menu!!.items)
         // Up from the top goes round to the last, Details.
         press(Key.DirectionUp)
         press(Key.DirectionCenter); settle()

@@ -229,7 +229,9 @@ class GlanceState {
     var why by mutableStateOf(StripWhy.PAUSE)
     var line by mutableStateOf<String?>(null)
     var apps by mutableStateOf<List<AppEntry>>(emptyList())
-    var index by mutableIntStateOf(0)
+    // An unpinned player gets a Return slot before the first app. OK there only closes Glance.
+    var first by mutableIntStateOf(0)
+    var index by mutableIntStateOf(-1)
     var wx by mutableStateOf<Weather.Wx?>(null)
     var playing by mutableStateOf<Playing.Now?>(null)
     var appLabel by mutableStateOf("")
@@ -315,35 +317,39 @@ fun GlanceFull(g: GlanceState) {
             }
         }
         Column(Modifier.align(Alignment.BottomCenter).padding(bottom = z.d(26)), horizontalAlignment = Alignment.CenterHorizontally) {
-            g.apps.getOrNull(g.index)?.let { T(it.label, 20f, 500, .9f) }
+            T(g.apps.getOrNull(g.index)?.label ?: "Back to player", 20f, 500, .9f)
             Spacer(Modifier.height(z.d(10)))
             val bar = RoundedCornerShape(z.d(28))
             Row(
-                Modifier.background(Color.White.copy(alpha = .10f), bar).border(1.dp, Color.White.copy(alpha = .15f), bar).padding(z.d(16)),
+                Modifier.background(glass, bar).border(z.d(1), rim, bar).padding(z.d(16)),
                 horizontalArrangement = Arrangement.spacedBy(z.d(12)),
             ) {
-                g.apps.forEachIndexed { i, a -> AppTile(a, i == g.index) }
+                // Glance gets the remote through the service, so Compose focus can't scroll it.
+                // Keep ten full slots in view, including the selection even on the very first frame.
+                val start = (g.index - 4).coerceIn(g.first, (g.apps.size - 10).coerceAtLeast(g.first))
+                for (i in start until minOf(g.apps.size, start + 10)) AppTile(g.apps.getOrNull(i), i == g.index)
             }
         }
     }
 }
 
 @Composable
-private fun AppTile(a: AppEntry, picked: Boolean) {
+private fun AppTile(a: AppEntry?, picked: Boolean) {
     val z = LocalDz.current
-    val shape = RoundedCornerShape(z.d(14))
-    val grow = if (picked) 1.1f else 1f
+    val shape = RoundedCornerShape(z.d(12))
+    val grow = if (picked && Prefs.motion) 1.1f else 1f
     Box(
         Modifier.graphicsLayer { scaleX = grow; scaleY = grow; alpha = if (picked) 1f else .78f }
-            .size(z.d(100), z.d(56)).clip(shape).background(a.hue)
-            .then(if (picked) Modifier.border(z.d(2.5f), Color.White, shape) else Modifier),
+            .size(z.d(100), z.d(56)).clip(shape).background(a?.hue ?: Color(0xFF263951)),
         contentAlignment = Alignment.Center,
     ) {
         when {
+            a == null -> T("Return", 17f, 600)
             a.banner != null -> Image(a.banner, a.label, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             a.icon != null -> Image(a.icon, a.label, Modifier.size(z.d(40)))
             else -> T(a.label, 16f, 600)
         }
+        if (picked) TileOutline(shape)
     }
 }
 
@@ -356,8 +362,14 @@ fun GlanceView(g: GlanceState, widthPx: Int) {
         while (g.mode != GlanceMode.NONE) { g.now = System.currentTimeMillis(); delay(15_000) }
     }
     CompositionLocalProvider(LocalDz provides z) {
-        AnimatedVisibility(g.mode == GlanceMode.FULL, enter = fadeIn(tween(220)), exit = fadeOut(tween(180))) { GlanceFull(g) }
-        AnimatedVisibility(g.mode == GlanceMode.STRIP, enter = fadeIn(tween(300)), exit = fadeOut(tween(300))) { GlanceStrip(g) }
+        if (Prefs.motion) {
+            AnimatedVisibility(g.mode == GlanceMode.FULL, enter = fadeIn(tween(220)), exit = fadeOut(tween(180))) { GlanceFull(g) }
+            AnimatedVisibility(g.mode == GlanceMode.STRIP, enter = fadeIn(tween(300)), exit = fadeOut(tween(300))) { GlanceStrip(g) }
+        } else when (g.mode) {
+            GlanceMode.FULL -> GlanceFull(g)
+            GlanceMode.STRIP -> GlanceStrip(g)
+            GlanceMode.NONE -> Unit
+        }
     }
 }
 
@@ -400,9 +412,11 @@ class Glance(private val ctx: Context) {
     fun full() {
         val home = HomeState().apply { load(ctx); apps = Apps.ready() ?: Apps.get(ctx) }
         state.apps = home.dock().filter { it.kind == Kind.APP }.mapNotNull { home.app(it.pkg) }
-        state.playing = Playing.known(ctx, Playing.now)
-        state.appLabel = Playing.now?.let { n -> home.app(Resume.alias(n.pkg))?.label }.orEmpty()
-        state.index = state.apps.indexOfFirst { Resume.alias(it.pkg) == Resume.alias(Playing.now?.pkg ?: "") }.coerceAtLeast(0)
+        val player = Playing.now
+        state.playing = Playing.known(ctx, player)
+        state.appLabel = player?.let { n -> home.app(Resume.alias(n.pkg))?.label }.orEmpty()
+        state.index = state.apps.indexOfFirst { Resume.alias(it.pkg) == Resume.alias(player?.pkg.orEmpty()) }
+        state.first = minOf(0, state.index)
         show(GlanceMode.FULL, FULL_MS)
     }
 
@@ -478,7 +492,7 @@ class Glance(private val ctx: Context) {
         when (e.keyCode) {
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> if (down) {
                 val i = state.index + if (e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
-                if (i in state.apps.indices) state.index = i
+                if (i in state.first until state.apps.size) state.index = i
             }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> if (up) {
                 val a = state.apps.getOrNull(state.index)

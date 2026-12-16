@@ -374,14 +374,21 @@ class MainActivity : ComponentActivity(), Actions {
         landing = false
         main.removeCallbacks(landAnyway)
         leftAt = s.focusAt
-        leftPlain = s.plain
+        leftPlain = s.plain && !leavingChooser
         // The picture for next time is taken once Android has been told this screen has stepped
         // aside, so the app that's opening isn't kept waiting while it's made.
-        main.post(snapNow)
+        // A future sky and the chooser must never become the next instant Home picture.
+        if (leavingChooser || s.finishBy != null) {
+            Backdrop.home = null
+            Backdrop.shape = null
+        } else main.post(snapNow)
+        leavingChooser = false
+        s.finishBy = null
         s.live?.pause()
     }
 
     private val snapNow = Runnable { snap() }
+    private var leavingChooser = false
 
     /**
      * Keeps a picture of the home screen to put up the moment Home is pressed, so it's there at once
@@ -659,7 +666,9 @@ class MainActivity : ComponentActivity(), Actions {
 
     /** Straight into the app: its own screen appears over this one as it starts. */
     private fun leave(c: Card, trailer: Boolean = false, go: () -> Boolean) {
+        val fromChooser = s.finishBy != null
         opened = s.tryLaunch(c, trailer, go)
+        leavingChooser = opened && fromChooser
         if (!opened) return
         // Some things, like switching input, may never take this screen away.
         lifecycleScope.launch {

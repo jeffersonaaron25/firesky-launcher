@@ -116,6 +116,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.ExperimentalTextApi
@@ -228,6 +229,11 @@ private fun handleKey(s: HomeState, act: Actions, e: KeyEvent, fm: FocusManager)
     }
     if (e.type == KeyEventType.KeyDown) s.live?.poke()
     val up = e.type == KeyEventType.KeyUp
+    if (s.canUndo && e.key == Key.Back) {
+        if (up) { s.undoTonight(); Sfx.back() }
+        return true
+    }
+    if (!up) s.endUndo()
     if (s.idle) {
         // With music playing, OK opens its app, as the button says, and the remote's play keys go on to the music.
         if (s.music != null) {
@@ -259,6 +265,28 @@ private fun handleKey(s: HomeState, act: Actions, e: KeyEvent, fm: FocusManager)
         return true
     }
     if (s.settings) return settingsKey(s, act, e)
+    s.finishBy?.let { f ->
+        val now = System.currentTimeMillis()
+        when {
+            e.key == Key.Back || e.key == Key.Menu -> if (up) { s.finishBy = null; Sfx.back() }
+            e.key == Key.DirectionLeft || e.key == Key.DirectionRight -> if (!up) {
+                val i = f.index + if (e.key == Key.DirectionLeft) -1 else 1
+                if (i in f.times.indices) { f.choose(i, now); Sfx.move(i + 3) } else Sfx.edge()
+            }
+            e.key == Key.DirectionDown -> if (!up) {
+                if (f.another(now)) { f.cycle(now); Sfx.move(4) } else Sfx.edge()
+            }
+            isOk(e) -> if (!up) {
+                if (e.nativeKeyEvent.repeatCount == 0) f.armed = true
+            } else if (f.armed) {
+                f.armed = false
+                Sfx.select()
+                f.confirm(s, act, now)
+            }
+            isMedia(e) -> return false
+        }
+        return true
+    }
     s.detail?.let { return detailKey(s, act, it, e) }
     s.menu?.let { return menuKey(s, act, it, e) }
     s.moving?.let { return moveKey(s, it, e) }
@@ -348,6 +376,11 @@ private fun pick(s: HomeState, act: Actions, m: TileMenu) {
     Sfx.select()
     when (m.items[s.menuIndex]) {
         MenuAct.MOVE -> s.moving = c.dockId
+        MenuAct.NOT_TONIGHT -> s.notTonight(c)
+        MenuAct.FINISH_BY -> {
+            s.moved = true
+            s.finishBy = FinishBy(s.choices(), System.currentTimeMillis())
+        }
         MenuAct.HIDE, MenuAct.HIDE_CARD, MenuAct.NOT_INTERESTED -> s.hide(c, s.after(c))
         MenuAct.LIKED -> s.seenIt(c, true, s.after(c))
         MenuAct.DISLIKED -> s.seenIt(c, false, s.after(c))
@@ -570,6 +603,9 @@ private fun Screen(s: HomeState, act: Actions) {
     }
     val minute by remember { derivedStateOf { tick.value * TICK_MS / 60_000 } }
     val now = remember(minute, s.backTick, s.settingsTick) { Calendar.getInstance() }
+    val chooser = s.finishBy
+    // Keep Home's real focus and scroll position, but leave only the chooser visible and readable.
+    val behind = if (chooser == null) Modifier else Modifier.clearAndSetSemantics {}.graphicsLayer { alpha = 0f }
     // Idle: after three minutes untouched, only the wallpaper and the time remain.
     LaunchedEffect(Unit) {
         while (true) {
@@ -689,6 +725,15 @@ private fun Screen(s: HomeState, act: Actions) {
     LaunchedEffect(s.idle, s.live) { s.live?.idle(s.idle) }
     LaunchedEffect(s.live) { s.live?.music(s.music) }
     LaunchedEffect(s.plain, s.settings, s.live) { s.live?.calm(s.plain && !s.settings) }
+    val choiceNow = if (chooser == null) 0L else remember(chooser, tick.value) { System.currentTimeMillis() }
+    val end = chooser?.selected?.let { (choiceNow + it.ms) / 60_000 * 60_000 }
+    // Moving through times costs no new scene until the remote settles.
+    val preview by produceState<Long?>(null, end) {
+        if (end != null) delay(180)
+        value = end
+    }
+    val skyTime = preview.takeIf { end != null }
+    LaunchedEffect(s.live, skyTime) { s.live?.preview(skyTime) }
 
     val rise = remember { Animatable(1f) }
     var riseFor by remember { mutableIntStateOf(s.wakeTick) }
@@ -728,9 +773,10 @@ private fun Screen(s: HomeState, act: Actions) {
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            val hour = now.get(Calendar.HOUR_OF_DAY)
+            val light = remember(now, skyTime) { skyTime?.let { Calendar.getInstance().apply { timeInMillis = it } } ?: now }
+            val hour = light.get(Calendar.HOUR_OF_DAY)
             Wallpaper(
-                Landscape.keyFor(hour, now.get(Calendar.MINUTE)), paintColour,
+                Landscape.keyFor(hour, light.get(Calendar.MINUTE)), paintColour,
                 if (hour >= 23 || hour < 5) .8f else 1f, motion, s.idle,
             )
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent, .48f to Color.Transparent, 1f to Color.Black.copy(alpha = .78f))))
@@ -742,7 +788,7 @@ private fun Screen(s: HomeState, act: Actions) {
         val statusAlpha by animateFloatAsState(if (clockOnly) 0f else 1f, tween(if (clockOnly) 350 else 250), label = "status")
         Status(
             s, wx, now, motion, req(HomeState.WX), { select(it.key); s.focusAt = it.key },
-            Modifier.align(Alignment.TopEnd).padding(top = z.d(42), end = z.d(60))
+            behind.align(Alignment.TopEnd).padding(top = z.d(42), end = z.d(60))
                 .rising(200f, always = true).graphicsLayer { alpha = statusAlpha },
         )
         AnimatedVisibility(
@@ -757,7 +803,7 @@ private fun Screen(s: HomeState, act: Actions) {
         }
         NowPlaying(s)
 
-        Box(Modifier.offset(z.d(72), z.d(176)).graphicsLayer { alpha = ui }.rising(300f)) { Hero(hero, s, now.timeInMillis, motion) }
+        if (chooser == null) Box(Modifier.offset(z.d(72), z.d(176)).graphicsLayer { alpha = ui }.rising(300f)) { Hero(hero, s, now.timeInMillis, motion) }
         if (briefA > 0f) (s.brief ?: lastBrief)?.let { b ->
             Box(Modifier.offset(z.d(72), z.d(176)).rising(300f, always = true).graphicsLayer { alpha = briefA }) { BriefView(b) }
         }
@@ -770,7 +816,7 @@ private fun Screen(s: HomeState, act: Actions) {
             val extra = if (sweep != null && !more) (s.expectCards - tonight.size).coerceAtLeast(0) else 0
             Shelf(
                 tonight, extra, s.loading, s.browsing, more, { s.thumbs[it] },
-                Modifier
+                behind
                     .offset(z.d(ROW_X), z.d(424))
                     .wrapContentWidth(Alignment.Start, unbounded = true)
                     .offset { IntOffset(-slide.value.roundToInt(), 0) }
@@ -792,7 +838,7 @@ private fun Screen(s: HomeState, act: Actions) {
 
         Dock(
             dock, s, tile, sweep, ::req,
-            Modifier.align(Alignment.BottomCenter).padding(bottom = z.d(38)).rising(540f)
+            behind.align(Alignment.BottomCenter).padding(bottom = z.d(38)).rising(540f)
                 .graphicsLayer {
                     alpha = ui * dockA.value
                     translationY = z.px(100f) * drop
@@ -801,13 +847,20 @@ private fun Screen(s: HomeState, act: Actions) {
         )
 
         if (s.allApps) AllApps(s, act, allTile)
+        if (chooser != null) FinishByScreen(s, chooser, choiceNow)
         Menu(s)
         Panel(s)
         DetailLayer(s, act)
         SettingsScreen(s, act)
         // Last, so a message sent from All apps or the settings is seen above them, and down at the
         // edge there, clear of their rows.
-        Toast(s, Modifier.align(Alignment.BottomCenter).padding(bottom = z.d(if (s.settings || s.allApps) 18 else 130)))
+        val toastBottom = when {
+            chooser != null -> 210
+            s.settings || s.allApps -> 18
+            s.canUndo -> 126
+            else -> 130
+        }
+        Toast(s, Modifier.align(Alignment.BottomCenter).padding(bottom = z.d(toastBottom)))
         if (rising) {
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = (1 - riseNow() * WAKE_MS / 1100f).coerceIn(0f, 1f) }.background(Color.Black))
         }
@@ -892,7 +945,7 @@ private fun Wallpaper(key: String, colour: State<Color?>, dim: Float, motion: Bo
     }
     val gray = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) }
     val tint = colour.value?.let { animateColorAsState(it, tween(if (motion) 850 else 0), label = "tint") }
-    Crossfade(bmp, animationSpec = tween(1500), label = "wall") { b ->
+    Crossfade(bmp, animationSpec = tween(if (motion) 1500 else 0), label = "wall") { b ->
         if (b != null) {
             Box(
                 Modifier
@@ -1101,15 +1154,18 @@ private fun SkyPill(s: HomeState) {
 private fun Toast(s: HomeState, m: Modifier) {
     val z = LocalDz.current
     var shown by remember { mutableStateOf("") }
+    var undo by remember { mutableStateOf(false) }
     LaunchedEffect(s.toast) {
         val t = s.toast ?: return@LaunchedEffect
         shown = t
-        delay(2200)
+        undo = s.canUndo
+        delay(if (undo) 5000 else 2200)
+        s.endUndo()
         s.toast = null
     }
     AnimatedVisibility(s.toast != null, m, enter = fadeIn() + slideInVertically { it / 3 }, exit = fadeOut()) {
-        Box(Modifier.background(Color(0xC8121420), RoundedCornerShape(50)).padding(horizontal = z.d(28), vertical = z.d(14))) {
-            T(s.toast ?: shown, 22f, 500)
+        Box(Modifier.background(Color(0xC8121420), RoundedCornerShape(50)).padding(horizontal = z.d(28), vertical = z.d(if (undo) 6 else 14))) {
+            T(s.toast ?: shown, if (undo) 19f else 22f, 500)
         }
     }
 }
@@ -1120,10 +1176,10 @@ private val Card.tool get() = kind == Kind.ALL || kind == Kind.SETTINGS
 
 // A light upper rim and a cool, transparent base let the landscape show through without
 // sampling or blurring the live wallpaper. Only the contents scroll when the dock fills up.
-private val glass = Brush.verticalGradient(
+internal val glass = Brush.verticalGradient(
     0f to Color(0x44B6D6F8), .5f to Color(0x306D91B6), 1f to Color(0x64213854),
 )
-private val rim = Brush.verticalGradient(listOf(Color(0x8AE1EEFF), Color(0x406E90B0), Color(0x5595BCE5)))
+internal val rim = Brush.verticalGradient(listOf(Color(0x8AE1EEFF), Color(0x406E90B0), Color(0x5595BCE5)))
 
 @Composable
 private fun Dock(
@@ -1243,12 +1299,16 @@ private fun Tile(
                 ) { Box(Modifier.fillMaxHeight().fillMaxWidth(p).background(Color.White)) }
             }
         }
-        // A narrow dark keyline keeps white focus visible over a white banner too.
-        if (f || moving) {
-            val ink = if (moving) Color(0xFFFFCB72) else Color.White
-            Box(Modifier.fillMaxSize().border(z.d(3), ink, shape).border(z.d(4.5f), Color(0xBB041021), shape))
-        }
+        if (f || moving) TileOutline(shape, moving)
     }
+}
+
+/** A narrow dark keyline keeps white focus visible over a white banner, on Home and in Glance. */
+@Composable
+internal fun TileOutline(shape: RoundedCornerShape, moving: Boolean = false) {
+    val z = LocalDz.current
+    val ink = if (moving) Color(0xFFFFCB72) else Color.White
+    Box(Modifier.fillMaxSize().border(z.d(3), ink, shape).border(z.d(4.5f), Color(0xBB041021), shape))
 }
 
 private fun bgFor(c: Card, app: AppEntry?): Brush = when (c.kind) {

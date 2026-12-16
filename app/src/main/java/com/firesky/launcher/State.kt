@@ -4,12 +4,14 @@ import android.content.Context
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.core.content.edit
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -75,6 +77,7 @@ internal class Playback(
 }
 
 enum class MenuAct(val label: String) {
+    FINISH_BY("Finish by…"), NOT_TONIGHT("Not tonight"),
     MOVE("Move"), HIDE("Hide"), HIDE_CARD("Hide this"), RESET("Reset the dock"), AMAZON("Amazon home"), FIRESKY("FireSky settings"),
     ADD_DOCK("Add to dock"), UNDOCK("Remove from dock"), HIDE_APP("Hide from All apps"), DETAILS("Details"),
     NOT_INTERESTED("Not interested"), LIKED("Seen it · liked it"), DISLIKED("Seen it · didn't like it")
@@ -171,6 +174,7 @@ class HomeState {
     /** A newer release, downloaded and waiting for you to say install. */
     var update by mutableStateOf<Updater.Ready?>(null)
     var menu by mutableStateOf<TileMenu?>(null)
+    internal var finishBy by mutableStateOf<FinishBy?>(null)
     var menuIndex by mutableIntStateOf(0)
     /** The press that opened the menu is still down; its release mustn't pick anything. */
     var menuArmed = false
@@ -202,6 +206,11 @@ class HomeState {
     var order by mutableStateOf<List<String>>(emptyList())
     var hidden by mutableStateOf<Set<String>>(emptySet())
     var hiddenCards by mutableStateOf<Set<String>>(emptySet())
+    private var skipped by mutableStateOf(emptySet<String>())
+    private var skippedOn by mutableLongStateOf(-1L)
+    private var undoPick: String? = null
+    val canUndo get() = undoPick != null && toast == UNDO && skippedOn == Passed.today()
+    private val skippedToday get() = if (skipped.isNotEmpty() && skippedOn == Passed.today()) skipped else emptySet()
     /** Titles you've said you've seen elsewhere: never offered again. */
     var saidCards by mutableStateOf<Set<String>>(emptySet())
     /** Learns the picks again soon, after you've said what you think of one. */
@@ -215,6 +224,8 @@ class HomeState {
         val l = Layout(ctx)
         layout = l
         order = l.order; hidden = l.hidden; hiddenCards = l.cards; added = l.added; hiddenApps = l.apps
+        skippedOn = l.skippedOn
+        skipped = if (skippedOn == Passed.today()) l.skipped else emptySet()
     }
 
     /** What All apps lists: everything but what you've hidden. */
@@ -258,7 +269,9 @@ class HomeState {
 
     fun goIdle() {
         if (idle) return
-        beforeIdle?.invoke()
+        endUndo()
+        if (finishBy == null) beforeIdle?.invoke()
+        finishBy = null
         idle = true
         brief = null
     }
@@ -271,7 +284,7 @@ class HomeState {
     }
 
     /** The Tonight row, best guess first: a PS5 that is on, what you paused, what you usually open now, then what's new. */
-    fun tonight(): List<Card> {
+    fun tonight(limit: Int = MAX_CARDS): List<Card> {
         settingsTick
         val out = mutableListOf<Card>()
         // Until Home opens FireSky, the first thing here says how.
@@ -338,12 +351,12 @@ class HomeState {
             }
         }
         val mine = out.filter { it.hideId == null || it.hideId !in hiddenCards }
-        val room = (MAX_CARDS - mine.size).coerceAtLeast(0)
+        val room = (limit - mine.size).coerceAtLeast(0)
         // Picks from what you watch fill the room first, each with its reason; the day's New and
         // Trending fill whatever is left, as before anything has been learned.
         // A show in Continue or New episode doesn't need a second introduction as a pick.
         val onScreen = mine.mapNotNullTo(HashSet()) { detailKey(it) }
-        val gone = hiddenCards + saidCards + onScreen
+        val gone = hiddenCards + saidCards + onScreen + skippedToday
         val skip = gone + Passed.resting()
         val chosen = pool?.let { p -> Picks.row(p, sky(), room, skip, { app(it.pkg) != null && "t-${it.key}" in thumbs }, week()) }.orEmpty()
         val picked = chosen.map { p ->
@@ -365,14 +378,14 @@ class HomeState {
     }
 
     /** Title cards left out of the row: the ones you hid or have seen, and the ones resting after being passed over. */
-    fun skipCards(): Set<String> = hiddenCards + saidCards + Passed.resting()
+    fun skipCards(): Set<String> = hiddenCards + saidCards + Passed.resting() + skippedToday
 
     /**
      * The title cards in view while the home screen is in use, so the ones you keep passing over
      * can step aside. The first few are in view as the row sits; further along, the one selected.
      */
     fun glance() {
-        if (idle || brief != null || allApps || panel || settings || guide || detail != null || menu != null) return
+        if (idle || brief != null || allApps || panel || settings || guide || detail != null || menu != null || finishBy != null) return
         val row = rows.getOrNull(1) ?: return
         val looked = row.take(IN_VIEW) + row.filter { it.key == current }
         Passed.seen(looked.mapNotNullTo(LinkedHashSet()) { c -> c.hideId?.takeIf { it.startsWith("title:") } })
@@ -436,12 +449,13 @@ class HomeState {
             c.dockId != null -> listOf(MenuAct.MOVE, MenuAct.HIDE)
             // A title FireSky offered: say what you think of it, and the picks learn from that.
             c.hideId?.startsWith("title:") == true ->
-                listOfNotNull(MenuAct.NOT_INTERESTED, MenuAct.LIKED, MenuAct.DISLIKED, MenuAct.DETAILS.takeIf { detailOf(c) != null })
+                listOfNotNull(MenuAct.NOT_TONIGHT, MenuAct.NOT_INTERESTED, MenuAct.LIKED, MenuAct.DISLIKED, MenuAct.DETAILS.takeIf { detailOf(c) != null })
             c.hideId != null -> listOfNotNull(MenuAct.HIDE_CARD, MenuAct.DETAILS.takeIf { detailOf(c) != null })
             else -> return
         } + if (c.dockId != null && edited && !c.key.startsWith("all-")) listOf(MenuAct.RESET) else emptyList()
         menuIndex = 0; menuArmed = false
-        menu = TileMenu(c, items)
+        val viewing = c.kind == Kind.TITLE || (c.continuing && c.key != "t-resume")
+        menu = TileMenu(c, if (viewing) listOf(MenuAct.FINISH_BY) + items else items)
     }
 
     /** Moves a dock tile one place along. */
@@ -454,6 +468,36 @@ class HomeState {
         order = ids + order.filter { it !in ids }
         layout?.order = order
         return true
+    }
+
+    /** A one-night choice never goes into the hidden list or the taste profile. */
+    fun notTonight(c: Card) {
+        val id = c.hideId?.takeIf { it.startsWith("title:") } ?: return
+        val next = after(c)
+        skipped = skippedToday + id
+        skippedOn = Passed.today()
+        layout?.skip(skippedOn, skipped)
+        // Seeing it earlier today shouldn't start a multi-week rest tomorrow.
+        Passed.opened(id)
+        undoPick = id
+        toast = UNDO
+        moved = true
+        // Like Right into More, wait for the replacement's focus before replaying a fast OK.
+        if (next != null) reveal = Reveal(next)
+    }
+
+    fun undoTonight() {
+        val id = undoPick ?: return
+        if (!canUndo) return
+        skipped = skipped - id
+        layout?.skip(skippedOn, skipped)
+        endUndo()
+        reveal = Reveal("t-$id")
+    }
+
+    fun endUndo() {
+        if (toast == UNDO) toast = null
+        undoPick = null
     }
 
     fun hide(c: Card, next: String?) {
@@ -520,7 +564,7 @@ class HomeState {
     var browsing by mutableStateOf(false)
     var nextPick: String? = null
     /**
-     * The next pick isn't laid out until the next frame. Keep presses that arrive in that gap, but
+     * A newly revealed or replaced pick isn't laid out until the next frame. Keep presses in that gap, but
      * only for a moment: if the screen stops drawing in between (another app comes up, the TV
      * sleeps), presses kept from back then must not act when it comes back.
      */
@@ -572,6 +616,8 @@ class HomeState {
     }
 
     fun home() {
+        endUndo()
+        finishBy = null
         stopFollowing()
         reveal = null
         browsing = false
@@ -614,7 +660,10 @@ class HomeState {
         // Back from YouTube goes to the same trailer button. Only a successful watch closes the page.
         if (!trailer) {
             // Play from the dock leaves the dock selected, even though it opens a title.
-            returning = c.takeIf { it.key == current && (it.continuing || it.kind == Kind.TITLE) }
+            returning = c.takeIf { (it.key == current || finishBy != null) && (it.continuing || it.kind == Kind.TITLE) }
+            // Finish by can play a different visible title without ever moving Home's focus.
+            if (finishBy != null) focusNow(c.key)
+            finishBy = null
             detail = null
             if (c.kind == Kind.TITLE) Passed.opened(c.hideId)
         }
@@ -622,7 +671,7 @@ class HomeState {
     }
 
     /** Nothing is open over the home screen. */
-    val plain get() = !idle && !allApps && !panel && detail == null && menu == null && moving == null
+    val plain get() = !idle && !allApps && !panel && detail == null && menu == null && moving == null && finishBy == null
 
     /** The first card: where Home and waking put you. */
     fun first(): String? = (tonight().firstOrNull() ?: dock().firstOrNull())?.key
@@ -651,6 +700,7 @@ class HomeState {
     }
 
     companion object {
+        private const val UNDO = "Set aside for tonight · Back to undo"
         /** The card for the music playing, whose picture is drawn for each song. */
         const val MUSIC_CARD = "t-music"
         const val WX = "wx"
@@ -674,6 +724,14 @@ class HomeState {
 /** Your dock order and what you've hidden, kept across restarts. */
 private class Layout(ctx: Context) {
     private val p = ctx.getSharedPreferences("dock", Context.MODE_PRIVATE)
+    val skippedOn get() = p.getLong("skippedOn", -1L)
+    val skipped get() = p.getStringSet("skipped", emptySet()).orEmpty().toSet()
+    fun skip(day: Long, ids: Set<String>) {
+        p.edit {
+            putLong("skippedOn", day)
+            putStringSet("skipped", ids)
+        }
+    }
     var order: List<String>
         get() = p.getString("order", "").orEmpty().split(",").filter { it.isNotEmpty() }
         set(v) { p.edit().putString("order", v.joinToString(",")).apply() }

@@ -13,7 +13,7 @@ import kotlin.math.roundToInt
  * the next one comes out. Looked up by name, kept for half a day.
  */
 object Shows {
-    class Ep(val season: Int, val episode: Int, val date: String)
+    class Ep(val season: Int, val episode: Int, val date: String, val minutes: Int = 0)
     class Info(
         val id: Int, val runtimes: Map<Int, List<Int>>, val next: Ep?, val last: Ep?,
         /** The show's name in your language. The app's own can be in whichever language its profile is set to. */
@@ -52,12 +52,13 @@ object Shows {
         }.getOrElse { old?.let(::parse) }
     }
 
-    private fun ep(j: JSONObject) = JSONObject().put("s", j.optInt("season_number")).put("e", j.optInt("episode_number")).put("date", j.optString("air_date"))
+    private fun ep(j: JSONObject) = JSONObject().put("s", j.optInt("season_number")).put("e", j.optInt("episode_number"))
+        .put("date", j.optString("air_date")).put("minutes", j.optInt("runtime"))
 
     private fun parse(o: JSONObject): Info {
         val rt = o.optJSONObject("runtimes") ?: JSONObject()
         val map = rt.keys().asSequence().associate { k -> k.toInt() to rt.getJSONArray(k).let { a -> List(a.length()) { a.getInt(it) } } }
-        fun e(n: String) = o.optJSONObject(n)?.let { Ep(it.getInt("s"), it.getInt("e"), it.getString("date")) }
+        fun e(n: String) = o.optJSONObject(n)?.let { Ep(it.getInt("s"), it.getInt("e"), it.getString("date"), it.optInt("minutes")) }
         return Info(o.getInt("id"), map, e("next"), e("last"), o.optString("name"))
     }
 

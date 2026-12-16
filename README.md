@@ -45,6 +45,8 @@ No ads, no sponsored rows, no account. It learns your habits on the TV and keeps
 - **Continue watching** from Netflix, Kodi or any app that reports playback. When the app shares the duration, you can see how much is left and when you'd finish.
 - **See where OK takes you.** On Home and the title page, **Resume on** uses a link for a title in progress or a Kodi bookmark. **Play on** starts a Kodi film you haven’t begun, **View on** opens the title and **Open** starts the app. The app decides whether playback starts straight away. If the app fails to open, you can retry from the same spot.
 - **One featured suggestion.** Your unfinished titles and new episodes stay in view. When there's more to browse, press **Right** on the suggestion to see the rest, then **Back** to return to the short row. Highlight a film to see when it would end, or a show for the typical episode length, when known.
+- **Finish by…** Hold **OK** on a film or show and choose when you'd like to finish. FireSky suggests one title at a time and previews the sky at the end. The clock still shows the time now.
+- **Not tonight.** Set a suggestion aside until 4 a.m. local time without teaching FireSky you disliked it. Press **Back** while the message is up to undo.
 - **Usually now** shows the app you tend to open at this hour when there's nothing to resume. FireSky learns this on the TV.
 - **New on your apps:** new and trending films and shows on the services you have installed, plus new episodes and seasons of what you watch. Optional; needs a free TMDB key.
 - **Picks from what you watch.** FireSky learns from what you finish, watch again or give up on. Each pick gives a reason, like the next film in a series you've started or a director you like. There's also a pick for the weather and a wild card each week. A suggestion you pass over three days running steps aside for a few weeks. Hold OK on one to say you're not interested, or that you've seen it somewhere else and whether you liked it; the picks learn from that too. What you've watched stays on the TV: FireSky looks each title up on TMDB by name, and sends nothing else.
@@ -54,11 +56,15 @@ No ads, no sponsored rows, no account. It learns your habits on the TV and keeps
 - **Your dock, your order.** Choose the apps and their order. The glass dock scrolls to keep the selected app in view. A white outline follows the remote and turns gold when you’re moving a tile. Amazon's built-in extras stay out of the way.
 - **Instant Home.** The Home button and waking the TV land on FireSky, not Amazon's home screen.
 - **PlayStation tile**, only when one is plugged in, that shows whether the console is on and switches to its input (TVs with Fire TV built in). Hold OK on it to turn it off.
-- **While you watch:** hold **≡** in any app for the time, the weather and your apps. A clock shows when you pause, and a quiet note when the space station is about to pass over or rain is near.
+- **While you watch** — hold **≡** in any app for the time, the weather and your apps. Move along the dock to see more apps. If the current player isn't pinned, **Return** is selected so OK just closes the overlay. A clock shows when you pause, and a quiet note when the space station is about to pass over or rain is near.
 - **Morning and evening brief:** the first time the TV wakes each day, and again after sunset, the date, the weather, the light and tonight's sky. It stays until you press a key.
 - **Idle mode:** after three minutes untouched, the time and date appear above the landscape. One press brings back the same selection. You might catch lightning in a thunderstorm, a hot-air balloon on a calm morning, birds at dusk, a kite on a windy afternoon, a sailboat on the water, a lit train across the plains at night or fireworks at New Year.
 
 ## Screenshots
+
+![Finish by with a film ending at 9:50 PM, ten minutes before the selected time](docs/screenshots/finish-by.jpg)
+
+*Finish by in a Compose test with a sample film and FireSky's painted night sky.*
 
 ![Continue watching with an OK hint to resume on Orchard, a single suggestion and More on the right](docs/screenshots/tonight.jpg)
 
@@ -182,6 +188,9 @@ The page your phone opens from the QR code walks through this too.
 |---|---|
 | **OK** | Open the selected app or title |
 | **Right** on the featured suggestion when **More** appears | Reveal the rest of the row and select the next suggestion |
+| **Left / Right** in Finish by | Change the finish time in 15-minute steps |
+| **Down** in Finish by | See another match when there's more than one |
+| **OK / Back** in Finish by | Do what the button says, or return to the tile you came from |
 | **Hold OK** or **Menu (☰)** | Options for the selected tile: move or hide it, or hide a card or see its details. On a suggestion: not interested, or seen it and whether you liked it. On the Settings tile: FireSky settings, or Amazon's home screen |
 | **Play/Pause** | Open the highlighted title’s page when available. Without a page, use the same action as OK on that title. From the dock, continue the first unfinished title in the row. On the music card, control the music |
 | **Up** to the temperature in the corner, then **OK** | Weather |
@@ -190,6 +199,10 @@ The page your phone opens from the QR code walks through this too.
 | **Back** | Close All apps, the weather, a title page or the settings. On Home, fold the longer row back up |
 
 When you return from a show, FireSky keeps it selected as your progress updates. If a suggestion becomes a Continue card, FireSky follows it when it can match the show and service. Once you move the selection, it stays with your choice.
+
+**How Finish by chooses.** FireSky looks on the TV for titles with a known running time. It tries what you're partway through first, then new episodes and suggestions. A new episode needs its own length. A typical episode length or a progress report that only names an app isn't enough. Named titles with progress and duration work without a TMDB key. Films and new episodes from TMDB use details FireSky already has.
+
+The estimate leaves three minutes to get started. Ads, pauses and time spent in an app can change when you finish. If nothing fits, **OK** can try a later time. You'll see the new choice before anything opens. **Back** leaves the time choice behind.
 
 The Settings tile opens Fire TV's own settings. Press **Back** or **Home** to come back.
 
