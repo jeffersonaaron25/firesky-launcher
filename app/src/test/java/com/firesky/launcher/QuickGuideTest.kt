@@ -8,6 +8,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
@@ -79,6 +80,16 @@ class QuickGuideTest {
         expect(invite, 0)
         press(Key.DirectionLeft)
         expect("Done", 0)
+    }
+
+    @Test fun theGuideShowsTheRemoteSymbolsAndDistinguishesHoldingMenu() {
+        press(Key.DirectionLeft)
+        expect("Play/Pause", 0)
+        expect("Menu", 0)
+        expect("Hold Menu", 0)
+        expect("Hold")
+        rule.onAllNodesWithContentDescription("Play/Pause").assertCountEquals(1)
+        rule.onAllNodesWithContentDescription("Menu").assertCountEquals(2)
     }
 
     @Test fun dismissIsPermanentAndSettingsCanAlwaysOpenTheGuide() {

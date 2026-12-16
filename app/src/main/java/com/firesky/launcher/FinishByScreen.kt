@@ -145,25 +145,25 @@ internal fun FinishByScreen(s: HomeState, f: FinishBy, now: Long, act: Actions) 
                 T("OK   $action", 24f, 600, color = dark,
                     modifier = Modifier.background(Color.White, pill).padding(z.d(25), z.d(16)))
                 if (pick != null && pick.fits(now, f.deadline)) {
-                    T("Play/Pause   ${s.playbackLabel(pick.card)}", 24f, 500, modifier = Modifier.widthIn(max = z.d(540))
-                        .background(Color(0xDB111C31), pill).border(z.d(1), Color(0x4DFFFFFF), pill).padding(z.d(25), z.d(16)))
+                    Row(Modifier.widthIn(max = z.d(540)).background(Color(0xDB111C31), pill)
+                        .border(z.d(1), Color(0x4DFFFFFF), pill).padding(z.d(25), z.d(16)),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(z.d(14))) {
+                        ButtonIcon(RemoteSymbol.PLAY_PAUSE, 25)
+                        T(s.playbackLabel(pick.card), 24f, 500)
+                    }
                 }
                 if (f.another(now)) T("↓   Another", 24f, 500, modifier = Modifier
                     .background(Color(0xDB111C31), pill).border(z.d(1), Color(0x4DFFFFFF), pill).padding(z.d(25), z.d(16)))
             }
         }
         Column(Modifier.align(Alignment.BottomCenter)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = z.d(5), vertical = z.d(16))) {
-                val hint = when {
-                    end != null && pick.fits(now, f.deadline) -> "${pick.spareMinutes(now, f.deadline)} min to spare"
-                    end != null -> "This no longer fits"
-                    later != null -> "Choose a later time"
-                    else -> "Back to return"
-                }
-                T(hint, 23f, 500)
-                Spacer(Modifier.weight(1f))
-                if (end != null) T("Sky at ${timeAt(end)}", 23f, 500, color = warm)
+            val hint = when {
+                pick != null && pick.fits(now, f.deadline) -> "${pick.spareMinutes(now, f.deadline)} min to spare"
+                pick != null -> "This no longer fits"
+                later != null -> "Choose a later time"
+                else -> "Back to return"
             }
+            T(hint, 23f, 500, modifier = Modifier.padding(horizontal = z.d(5), vertical = z.d(16)))
             Row(Modifier.fillMaxWidth().background(glass, edge).border(z.d(1), rim, edge).padding(z.d(10)),
                 horizontalArrangement = Arrangement.spacedBy(z.d(8)), verticalAlignment = Alignment.CenterVertically) {
                 val start = (f.index - 2).coerceIn(0, f.times.size - 5)

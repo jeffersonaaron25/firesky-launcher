@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.IntState
@@ -23,8 +24,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.layout.layout
@@ -44,12 +43,18 @@ internal fun HomeState.inviteAt(key: String?, first: String?) =
     offerGuide && homeReady && onHome && !browsing && !canUndo && key != null && key == first
 
 @Composable
-internal fun KeyHint(button: String, label: String) {
+internal fun KeyHint(button: String, label: String) = KeyHint(label) { T(button, 15f, 600) }
+
+@Composable
+internal fun KeyHint(button: RemoteSymbol, label: String) = KeyHint(label) { ButtonIcon(button, 19) }
+
+@Composable
+private fun KeyHint(label: String, button: @Composable () -> Unit) {
     val z = LocalDz.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(z.d(8))) {
-        T(button, 15f, 600, modifier = Modifier
+        Box(Modifier.height(z.d(22))
             .border(z.d(1.3f), Color.White.copy(alpha = .76f), RoundedCornerShape(z.d(6)))
-            .padding(horizontal = z.d(6), vertical = z.d(1)))
+            .padding(horizontal = z.d(7)), contentAlignment = Alignment.Center) { button() }
         T(label, 18f, 500, .94f)
     }
 }
@@ -88,14 +93,14 @@ internal fun QuickGuide(fromHome: Boolean, glance: Boolean) {
             Spacer(Modifier.height(z.d(14)))
             T("Your remote at a glance", 54f, 600, spacing = -.025f)
             Spacer(Modifier.height(z.d(38)))
-            GuideRow("OK", gold, "See title info",
+            GuideRow(gold, "See title info",
                 "Press OK again to watch, or move right for more options.")
-            GuideRow("Play/Pause", mint, "Play or resume",
-                "Some services open the title page or the app instead.")
-            GuideRow("Menu", lilac, "See options for a tile",
-                "Holding OK works too. Try Finish by or Not tonight.")
-            if (glance) GuideRow("Hold Menu", lilac, "Open Glance while watching",
-                "Check the time and weather, or switch apps.")
+            GuideRow(mint, "Play or resume",
+                "Some services open the title page or the app instead.", RemoteSymbol.PLAY_PAUSE)
+            GuideRow(lilac, "See options for a tile",
+                "Holding OK works too. Try Finish by or Not tonight.", RemoteSymbol.MENU)
+            if (glance) GuideRow(lilac, "Open Glance while watching",
+                "Check the time and weather, or switch apps.", RemoteSymbol.MENU, hold = true)
         }
         RemoteDiagram(Modifier.align(Alignment.CenterEnd).padding(end = z.d(38)))
         Row(Modifier.align(Alignment.BottomStart), verticalAlignment = Alignment.CenterVertically,
@@ -111,11 +116,15 @@ internal fun QuickGuide(fromHome: Boolean, glance: Boolean) {
 }
 
 @Composable
-private fun GuideRow(key: String, accent: Color, title: String, description: String) {
+private fun GuideRow(accent: Color, title: String, description: String, symbol: RemoteSymbol? = null, hold: Boolean = false) {
     val z = LocalDz.current
     Row(Modifier.height(z.d(100))) {
-        Box(Modifier.width(z.d(158)).padding(top = z.d(3))) {
-            T(key, 21f, 600, color = accent)
+        Row(Modifier.width(z.d(158)).padding(end = z.d(54)), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(z.d(10), Alignment.End)) {
+            if (hold) T("Hold", 21f, 600, color = accent)
+            Box(Modifier.size(z.d(44)).background(accent, CircleShape), contentAlignment = Alignment.Center) {
+                if (symbol == null) T("OK", 19f, 600, color = ink) else ButtonIcon(symbol, 24, ink)
+            }
         }
         Column(Modifier.width(z.d(650))) {
             T(title, 26f, 500)
@@ -142,10 +151,9 @@ private fun RemoteDiagram(modifier: Modifier) {
                 for (x in listOf(42f, 102f, 162f)) drawCircle(Color(0xFF404359), 26f, Offset(x, y))
             }
             drawCircle(lilac, 26f, Offset(162f, 260f))
-            for (y in listOf(252f, 260f, 268f)) drawLine(ink, Offset(151f, y), Offset(173f, y), 3f, StrokeCap.Round)
+            drawButtonIcon(RemoteSymbol.MENU, ink, Offset(162f, 260f), 28f)
             drawCircle(mint, 26f, Offset(102f, 326f))
-            drawPath(Path().apply { moveTo(89f, 316f); lineTo(102f, 326f); lineTo(89f, 336f); close() }, ink)
-            for (x in listOf(107f, 114f)) drawLine(ink, Offset(x, 317f), Offset(x, 335f), 4f)
+            drawButtonIcon(RemoteSymbol.PLAY_PAUSE, ink, Offset(102f, 326f), 28f)
         }
     }
 }

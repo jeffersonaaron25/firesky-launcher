@@ -112,7 +112,10 @@ class FinishByPreviewTest {
         assertTrue(story.height in 50f..90f)
         assertTrue(bounds("The Unusually").right < 800f)
         assertTrue(bounds("Ends around").bottom <= story.top)
-        assertTrue(story.bottom < bounds("Play/Pause").top)
+        val icon = rule.onAllNodesWithContentDescription("Play/Pause").fetchSemanticsNodes().single().boundsInRoot
+        val service = bounds("View on Orchard")
+        assertTrue(story.bottom < icon.top)
+        assertTrue(icon.right < service.left && icon.center.y in service.top..service.bottom)
         assertTrue(bounds("Another").bottom < bounds("to spare").top)
     }
 

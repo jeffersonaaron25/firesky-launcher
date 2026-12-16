@@ -1052,9 +1052,9 @@ private fun Hero(hero: State<Card?>, s: HomeState, now: Long, motion: Boolean) {
                         if (card.hasTitle) {
                             KeyHint("OK", "Info")
                             Spacer(Modifier.width(z.d(22)))
-                            KeyHint("Play/Pause", s.playbackLabel(card))
+                            KeyHint(RemoteSymbol.PLAY_PAUSE, s.playbackLabel(card))
                             Spacer(Modifier.width(z.d(22)))
-                            KeyHint("Menu", "Options")
+                            KeyHint(RemoteSymbol.MENU, "Options")
                         } else {
                             KeyHint("OK", s.playbackLabel(card))
                         }

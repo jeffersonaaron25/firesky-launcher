@@ -332,12 +332,18 @@ class DetailKeysTest {
         assertTrue(opened.isEmpty())
     }
 
-    @Test fun homeSpellsOutTheThreeShortcutsAndHidesThemOnThePage() {
+    @Test fun homeShowsRemoteSymbolsWithSpokenNamesAndHidesThemOnThePage() {
         toTitle(1); settle()
-        listOf("OK", "Info", "Play/Pause", "View on Netflix", "Menu", "Options").forEach {
+        listOf("OK", "Info", "View on Netflix", "Options").forEach {
             rule.onAllNodesWithText(it).assertCountEquals(1)
         }
+        val icons = listOf("Play/Pause", "Menu")
+        icons.forEach {
+            rule.onAllNodesWithText(it).assertCountEquals(0)
+            rule.onAllNodesWithContentDescription(it).assertCountEquals(1)
+        }
         press(Key.Enter); settle()
+        icons.forEach { rule.onAllNodesWithContentDescription(it).assertCountEquals(0) }
         rule.onAllNodesWithText("Info").assertCountEquals(0)
         rule.onAllNodesWithText("Options").assertCountEquals(0)
         assertTrue(opened.isEmpty())

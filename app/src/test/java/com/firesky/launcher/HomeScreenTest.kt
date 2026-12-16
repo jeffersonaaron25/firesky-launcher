@@ -9,6 +9,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
@@ -335,7 +336,9 @@ class HomeScreenTest {
         press(Key.DirectionRight)
         chooseOption("Finish by…")
         assertFalse(s.plain)
-        rule.onAllNodesWithText("Sky at ", substring = true).assertCountEquals(1)
+        rule.onAllNodesWithText("Sky at ", substring = true).assertCountEquals(0)
+        rule.onAllNodesWithText("Ends around", substring = true).assertCountEquals(1)
+        rule.onAllNodesWithText("min to spare", substring = true).assertCountEquals(1)
         rule.onAllNodesWithText("Resume on Netflix", substring = true).assertCountEquals(1)
         press(Key.DirectionDown)
         rule.onAllNodesWithText("Resume on Prime Video", substring = true).assertCountEquals(1)
@@ -350,7 +353,8 @@ class HomeScreenTest {
         chooseOption("Finish by…")
         press(Key.DirectionDown)
         rule.onAllNodesWithText("Info", substring = true).assertCountEquals(1)
-        rule.onAllNodesWithText("Play/Pause", substring = true).assertCountEquals(1)
+        rule.onAllNodesWithText("Play/Pause", substring = true).assertCountEquals(0)
+        rule.onAllNodesWithContentDescription("Play/Pause").assertCountEquals(1)
         press(Key.DirectionCenter); settle()
         assertTrue(opened.isEmpty())
         assertEquals("t-w-Second", s.detail?.card?.key)
