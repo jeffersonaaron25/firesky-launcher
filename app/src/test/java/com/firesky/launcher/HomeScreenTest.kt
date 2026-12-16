@@ -312,6 +312,196 @@ class HomeScreenTest {
         settle()
     }
 
+    private fun chooseOption(label: String) {
+        press(Key.Menu)
+        val i = s.menu!!.items.indexOfFirst { it.label == label }
+        assertTrue("Missing option $label", i >= 0)
+        repeat(i) { press(Key.DirectionDown) }
+        press(Key.DirectionCenter)
+        settle()
+    }
+
+    private fun episodes() {
+        s.resume = null
+        s.watching = listOf("First", "Second").mapIndexed { i, name ->
+            Watching.Item(s.apps[i].pkg, name, name, 2, 4, null, "watch", Long.MAX_VALUE,
+                "page", 60_000L, 1_260_000L, 20L - i)
+        }
+        settle()
+    }
+
+    @Test fun finishByLetsYouCycleWithoutMovingHomeAndBackRestoresTheOpener() {
+        episodes()
+        press(Key.DirectionRight)
+        chooseOption("Finish by…")
+        assertFalse(s.plain)
+        rule.onAllNodesWithText("Sky at ", substring = true).assertCountEquals(1)
+        rule.onAllNodesWithText("Resume on Netflix", substring = true).assertCountEquals(1)
+        press(Key.DirectionDown)
+        rule.onAllNodesWithText("Resume on Prime Video", substring = true).assertCountEquals(1)
+        press(Key.Back)
+        assertTrue(s.plain)
+        assertEquals("t-w-Second", s.focusAt)
+        assertTrue(opened.isEmpty())
+    }
+
+    @Test fun finishByLaunchesOnlyTheChosenTitleAndLeavesNoChooserBehind() {
+        episodes()
+        chooseOption("Finish by…")
+        press(Key.DirectionRight)
+        press(Key.DirectionDown)
+        press(Key.DirectionCenter)
+        press(Key.DirectionCenter)
+        assertEquals(listOf("t-w-Second"), opened)
+        assertTrue(s.plain)
+        s.back()
+        settle()
+        assertEquals("t-w-Second", s.focusAt)
+    }
+
+    @Test fun aReplacementCannotInheritTheOkPressInFinishBy() {
+        episodes()
+        chooseOption("Finish by…")
+        s.watching = s.watching.drop(1)
+        settle()
+        press(Key.DirectionCenter)
+        assertTrue(opened.isEmpty())
+        press(Key.DirectionCenter)
+        assertEquals(listOf("t-w-Second"), opened)
+    }
+
+    @Test fun notTonightReplacesThePickWithoutLearningAndBackUndoesIt() {
+        suggestions(3)
+        press(Key.DirectionRight)
+        val first = s.focusAt
+        var learns = 0
+        s.relearn = { learns++ }
+        chooseOption("Not tonight")
+        assertEquals("t-title:t2", s.focusAt)
+        assertEquals(2, s.tonight().count { it.kind == Kind.TITLE })
+        assertTrue(s.saidCards.isEmpty() && s.hiddenCards.isEmpty())
+        assertEquals(0, learns)
+        press(Key.Back)
+        settle()
+        assertEquals(first, s.focusAt)
+        assertEquals(3, s.tonight().count { it.kind == Kind.TITLE })
+    }
+
+    @Test fun notTonightSelectsThePickThatTakesItsPlaceEvenFromAnotherService() {
+        // Services take turns in the row, so the card after the pick can fold away behind More
+        // while the same service's next title takes the pick's place.
+        s.titles = listOf(
+            Tmdb.Item(1, false, "Show 1", true, "com.netflix.ninja", "/b1.jpg", 99.0, null),
+            Tmdb.Item(3, false, "Show 3", true, "com.netflix.ninja", "/b3.jpg", 97.0, null),
+            Tmdb.Item(2, false, "Show 2", true, "com.hulu.plus", "/b2.jpg", 98.0, null),
+        )
+        s.titles.forEach { s.thumbs["t-${it.key}"] = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap() }
+        settle()
+        press(Key.DirectionRight)
+        assertEquals("t-title:t1", s.focusAt)
+        assertEquals(listOf("t-title:t1", "t-title:t2", "t-title:t3"), s.tonight().drop(1).map { it.key })
+        chooseOption("Not tonight")
+        assertEquals("t-title:t3", s.rows[1].last().key)
+        assertEquals("t-title:t3", s.focusAt)
+    }
+
+    @Test fun finishByWillNotPromiseAWholeSeasonFitsUsingItsAverage() {
+        s.resume = null
+        suggestions(1)
+        s.details = mapOf("title:t1" to Details.Info("title:t1", "Show 1", "", "", "", "",
+            emptyList(), 0.0, 0, emptyList(), "", null, minutes = 20))
+        settle()
+        chooseOption("Finish by…")
+        rule.onAllNodesWithText("No known running times").assertCountEquals(1)
+        press(Key.DirectionCenter)
+        assertTrue(opened.isEmpty())
+    }
+
+    @Test fun tooShortAWindowOffersALaterTimeBeforeItCanLaunch() {
+        s.resume = null
+        s.apps = s.apps + app(Kodi.PKG, "Kodi", 0xFF5050BB)
+        s.kodi = Kodi.Item("Film", "file:///film", 0.0, 70 * 60.0, 100L)
+        settle()
+        chooseOption("Finish by…")
+        rule.onAllNodesWithText("No match by ", substring = true).assertCountEquals(1)
+        press(Key.DirectionCenter)
+        assertTrue(opened.isEmpty())
+        rule.onAllNodesWithText("Play on Kodi", substring = true).assertCountEquals(1)
+        press(Key.DirectionCenter)
+        assertEquals(listOf("t-kodi"), opened)
+    }
+
+    @Test fun aFreshEpisodeNeedsItsOwnRuntime() {
+        episodes()
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        s.watching = s.watching.take(1)
+        s.shows = mapOf("First" to Shows.Info(123, mapOf(2 to listOf(10, 10, 10, 10, 31)), null, Shows.Ep(2, 5, today)))
+        settle()
+        chooseOption("Finish by…")
+        press(Key.DirectionDown)
+        rule.onAllNodesWithText("31 min", substring = true).assertCountEquals(1)
+        press(Key.DirectionCenter)
+        assertEquals(listOf("t-new-123"), opened)
+    }
+
+    @Test fun notTonightSurvivesARestartUntilTheNextViewingDay() {
+        suggestions(3)
+        press(Key.DirectionRight)
+        chooseOption("Not tonight")
+        settle(6000)
+        press(Key.Back)
+        val restored = HomeState().apply {
+            load(RuntimeEnvironment.getApplication())
+            apps = s.apps; titles = s.titles; thumbs.putAll(s.thumbs)
+        }
+        assertEquals("t-title:t2", restored.tonight().first().key)
+        try {
+            Passed.trial(1)
+            assertEquals("t-title:t1", restored.tonight().first().key)
+        } finally { Passed.trial(null) }
+    }
+
+    @Test fun pressingOkAcrossAChangeOfSelectionRequiresAFreshPress() {
+        episodes()
+        chooseOption("Finish by…")
+        rule.onRoot().performKeyInput {
+            keyDown(Key.DirectionCenter)
+            pressKey(Key.DirectionDown)
+            keyUp(Key.DirectionCenter)
+        }
+        settle()
+        assertTrue(opened.isEmpty())
+        press(Key.DirectionCenter)
+        assertEquals(listOf("t-w-Second"), opened)
+    }
+
+    @Test fun theChooserNeverBecomesTheHomePictureOnIdle() {
+        episodes()
+        chooseOption("Finish by…")
+        var captured = false
+        s.beforeIdle = { captured = true }
+        s.goIdle()
+        assertFalse(captured)
+        press(Key.DirectionCenter)
+        assertTrue(s.plain)
+        assertTrue(opened.isEmpty())
+    }
+
+    @Test fun aFilmSetAsideOnHomeIsAlsoAbsentFromFinishBy() {
+        episodes()
+        s.titles = listOf(Tmdb.Item(1, true, "Short", true, s.apps.first().pkg, "/a", 1.0, null))
+        s.thumbs["t-title:m1"] = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
+        s.details = mapOf("title:m1" to Details.Info("title:m1", "Short", "", "", "", "",
+            emptyList(), 0.0, 0, emptyList(), "", null, 20))
+        settle()
+        assertTrue(s.choices().any { it.card.title == "Short" })
+        repeat(2) { press(Key.DirectionRight) }
+        chooseOption("Not tonight")
+        assertFalse(s.choices().any { it.card.title == "Short" })
+        press(Key.Back)
+        assertTrue(s.choices().any { it.card.title == "Short" })
+    }
+
     @Test fun onlyOneSuggestionUntilYouAskForMore() {
         suggestions()
         val row = s.tonight()
@@ -355,7 +545,7 @@ class HomeScreenTest {
 
     @Test fun dismissingThePickLeavesItsReplacementSelected() {
         suggestions()
-        press(Key.DirectionRight); press(Key.Menu); press(Key.DirectionCenter); settle()
+        press(Key.DirectionRight); chooseOption("Not interested")
         assertEquals("t-title:t2", s.focusAt)
         assertEquals(2, s.rows[1].size)
         press(Key.DirectionRight)
@@ -474,9 +664,10 @@ class HomeScreenTest {
         suggestions()
         val card = s.tonight().first { it.kind == Kind.TITLE }
         s.openMenu(card)
-        assertEquals(listOf(MenuAct.NOT_INTERESTED, MenuAct.LIKED, MenuAct.DISLIKED), s.menu!!.items)
+        assertEquals(listOf(MenuAct.FINISH_BY, MenuAct.NOT_TONIGHT, MenuAct.NOT_INTERESTED, MenuAct.LIKED, MenuAct.DISLIKED), s.menu!!.items)
         // Seen it, liked it.
-        press(Key.DirectionDown); press(Key.DirectionCenter); settle()
+        repeat(s.menu!!.items.indexOf(MenuAct.LIKED)) { press(Key.DirectionDown) }
+        press(Key.DirectionCenter); settle()
         assertNull(s.menu)
         assertTrue(s.tonight().none { it.key == card.key })
         assertTrue(card.hideId in s.saidCards)
@@ -490,6 +681,7 @@ class HomeScreenTest {
         // Not interested hides the next one, and counts against it.
         val next = s.tonight().first { it.kind == Kind.TITLE }
         s.openMenu(next)
+        repeat(s.menu!!.items.indexOf(MenuAct.NOT_INTERESTED)) { press(Key.DirectionDown) }
         press(Key.DirectionCenter); settle()
         assertTrue(next.hideId in s.hiddenCards)
         assertEquals(2, relearned)

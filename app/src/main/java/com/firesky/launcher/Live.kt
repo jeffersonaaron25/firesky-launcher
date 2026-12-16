@@ -1081,17 +1081,6 @@ class Painter {
     }
 }
 
-/** Minutes since midnight. */
-private fun minuteNow(): Float {
-    val c = Calendar.getInstance().apply { timeInMillis = Heavens.now() }
-    return c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE) + c.get(Calendar.SECOND) / 60f
-}
-
-private fun lateNow(): Boolean {
-    val h = Calendar.getInstance().apply { timeInMillis = Heavens.now() }.get(Calendar.HOUR_OF_DAY)
-    return h >= 23 || h < 5
-}
-
 /**
  * The home screen's backdrop. It's a still picture, so the graphics chip is free for the tiles.
  * Changing tile draws the new scene once and fades to it. Only the idle screen, with no tiles to
@@ -1103,6 +1092,22 @@ class LiveView(ctx: Context, private val onFail: () -> Unit, private val onDrawn
     private val main = Handler(Looper.getMainLooper())
 
     private val flow = Flow()
+    // Confine the preview to the renderer. The clock, weather, and other viewers of Heavens.now()
+    // still see the real time. Reuse the same sky, land, textures and banded still drawing.
+    private var previewAt: Long? = null
+    private fun skyTime() = previewAt ?: Heavens.now()
+    private fun minuteNow(): Float {
+        val c = Calendar.getInstance().apply { timeInMillis = skyTime() }
+        return c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE) + c.get(Calendar.SECOND) / 60f
+    }
+
+    private fun lateNow() = Calendar.getInstance().apply { timeInMillis = skyTime() }.get(Calendar.HOUR_OF_DAY).let { it >= 23 || it < 5 }
+
+    fun preview(at: Long?) = h.post {
+        if (at == previewAt || !active || idle) return@post
+        previewAt = at
+        scene(if (Prefs.motion) FADE_S else 0f)
+    }
     private val painter = Painter()
     private var sun = Sky.DEFAULT_SUN
     /** The tile settled on, whose place is shown. */
@@ -1284,7 +1289,7 @@ class LiveView(ctx: Context, private val onFail: () -> Unit, private val onDrawn
         val hz = 720.0 * flow.col[Sky.HZ] + Places.HORIZON
         if (idle && space) turn = (turn + dt * TURN_DEG_S) % 360
         val facing = (flow.land?.facing ?: 180.0) + turn
-        Heavens.frame(skyF, Heavens.now(), here.lat, here.lon, hz, Heavens.cloudTest ?: cloud, view, dt, space, facing, c, if (idle) musicFade else 0f)
+        Heavens.frame(skyF, skyTime(), here.lat, here.lon, hz, Heavens.cloudTest ?: cloud, view, dt, space, facing, c, if (idle) musicFade else 0f)
         // Clouds drift away from where the wind at cloud height comes from, as seen through this window.
         painter.wind = windFrom?.let { from ->
             val s = sin((from - skyF.viewAz) * PI / 180).toFloat()
@@ -1853,6 +1858,7 @@ class LiveView(ctx: Context, private val onFail: () -> Unit, private val onDrawn
 
     /** Only the idle screen has the chip to itself, so only it moves. */
     fun idle(on: Boolean) = h.post {
+        if (on) previewAt = null
         if (!ready || on == idle) return@post
         idle = on
         if (on) {
@@ -1890,6 +1896,7 @@ class LiveView(ctx: Context, private val onFail: () -> Unit, private val onDrawn
 
     /** Waking: start from the scene you left, and fade to now. */
     fun dawn() = h.post {
+        previewAt = null
         if (!ready) return@post
         val m = minuteNow()
         val old = if (Sky.isNight(m, sun)) sun.set.toFloat() else sun.rise - 120f
@@ -1907,6 +1914,7 @@ class LiveView(ctx: Context, private val onFail: () -> Unit, private val onDrawn
     }
 
     fun pause() = h.post {
+        if (previewAt != null) { previewAt = null; queued = 0f }
         active = false; animating = false; sparkling = false; stopAmbient()
         if (!ready) return@post
         // What's on screen is kept as a still first, since the pictures it came from are about to go.

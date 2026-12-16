@@ -1,0 +1,154 @@
+package com.firesky.launcher
+
+import android.content.Intent
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.util.Calendar
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
+class FinishByTest {
+    private val evening = Calendar.getInstance().apply {
+        clear()
+        set(2026, Calendar.MARCH, 4, 20, 10)
+    }.timeInMillis
+    private val s = HomeState().apply {
+        apps = listOf("service", Kodi.PKG).map { AppEntry(it, it, Intent(), null, null, Color.Blue) }
+    }
+
+    private fun episode(id: String, progress: Long, duration: Long, episode: Int = 4) =
+        Watching.Item("service", id, "Northbound", 2, episode, null, "resume", evening + 5000,
+            "page", progress, duration, evening)
+
+    private fun movie(id: Int, minutes: Int) {
+        val title = Tmdb.Item(id, true, "Film $id", true, "service", "poster", 1000.0 - id, null)
+        s.titles += title
+        s.thumbs["t-${title.key}"] = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).asImageBitmap()
+        s.details += title.key to Details.Info(title.key, title.title, "", "", "", "", emptyList(),
+            0.0, 0, emptyList(), "", null, minutes)
+    }
+
+    @Test fun exactBoundaryIncludesThreeMinutesToGetStartedButNeverRoundsDown() {
+        s.watching = listOf(episode("a", 180_000, 3_000_000))
+        val f = FinishBy(s.choices(), evening)
+        assertEquals(evening + 50 * 60_000, f.deadline)
+        assertEquals("t-w-a", f.selected?.card?.key)
+        assertFalse(f.selected!!.fits(evening + 1, f.deadline))
+        assertNull(FinishBy(s.choices(), evening + 1).selected)
+    }
+
+    @Test fun choosingAcrossMidnightUsesTheLocalClockAndAnAbsoluteDeadline() {
+        val late = evening + 210 * 60_000
+        val f = FinishBy(emptyList(), late)
+        assertEquals(late + 50 * 60_000, f.deadline)
+        Prefs.init(RuntimeEnvironment.getApplication())
+        try {
+            Prefs.set(Prefs.CLOCK, "12")
+            assertEquals("12:30 AM", timeAt(f.deadline))
+            Prefs.set(Prefs.CLOCK, "24")
+            assertEquals("0:30", timeAt(f.deadline))
+        } finally { Prefs.forget() }
+    }
+
+    @Test fun bareProgressAndBadMeasurementsCannotBecomeARecommendation() {
+        s.resume = Resume.Info("service", 60_000, 600_000, evening)
+        s.kodi = Kodi.Item("Movie", "file", 50.0, Double.NaN, evening)
+        assertTrue(s.choices().isEmpty())
+        for ((pos, total) in listOf(0L to 0L, -20L to 50_000L, 10_000L to 10_000L, 20_000L to 10_000L)) {
+            s.watching = listOf(episode("a", pos, total))
+            assertTrue(s.choices().isEmpty())
+        }
+    }
+
+    @Test fun canFindACachedShortFilmBeyondTheRowWithoutOfferingHiddenOrSeenFilms() {
+        for (i in 1..12) movie(i, if (i < 10) 120 else 22)
+        s.hiddenCards = setOf("title:m10")
+        s.saidCards = setOf("title:m11")
+        val initial = s.tonight()
+        assertFalse(initial.any { it.key == "t-title:m12" })
+        val f = FinishBy(s.choices(), evening)
+        assertEquals("t-title:m12", f.selected?.card?.key)
+        assertFalse(f.another(evening))
+        assertEquals(initial, s.tonight())
+        s.hiddenApps = setOf("service")
+        assertTrue(s.choices().isEmpty())
+    }
+
+    @Test fun onlyTheRemainingPartOfTheMostRecentFileCountsAndCyclingWraps() {
+        s.watching = listOf(episode("a", 120_000, 1_380_000))
+        s.kodi = Kodi.Item("Movie", "file", 3670.0, 5400.0, evening + 1)
+        movie(1, 25)
+        val f = FinishBy(s.choices(), evening)
+        assertEquals(1_730_000L, f.selected?.ms)
+        assertEquals("t-kodi", f.selected?.card?.key)
+        f.cycle(evening)
+        assertEquals("t-w-a", f.selected?.card?.key)
+        f.cycle(evening)
+        assertEquals("t-title:m1", f.selected?.card?.key)
+        f.cycle(evening)
+        assertEquals("t-kodi", f.selected?.card?.key)
+        f.choose(0, evening)
+        assertNull(f.selected)
+        assertEquals(1, f.later(evening))
+    }
+
+    @Test fun retryUsesTheRenewedPlaybackActionAndStaysOnTheSamePickUntilSuccess() {
+        s.watching = listOf(episode("a", 180_000, 600_000))
+        val f = FinishBy(s.choices(), evening)
+        s.finishBy = f
+        var succeed = false
+        val opened = mutableListOf<String?>()
+        val act = object : Actions {
+            override fun amazonHome() {}
+            override fun open(c: Card) {
+                s.tryLaunch(c) { opened += s.playback(c, evening + 10_000).link; succeed }
+            }
+        }
+        f.confirm(s, act, evening + 10_000)
+        assertEquals(f, s.finishBy)
+        assertFalse(s.launchPending)
+        succeed = true
+        f.confirm(s, act, evening + 11_000)
+        assertNull(s.finishBy)
+        assertEquals(listOf("page", "page"), opened)
+    }
+
+    @Test fun aReusedKeyDoesNotAuthoriseAnotherEpisodeOrKodiFile() {
+        s.watching = listOf(episode("a", 0, 600_000))
+        val before = s.choices().single()
+        s.watching = listOf(episode("a", 0, 600_000, 5))
+        assertFalse(before.sameAs(s.choices().single()))
+        s.watching = emptyList()
+        s.kodi = Kodi.Item("Movie", "file1", 0.0, 1500.0, evening)
+        val movie = s.choices().single()
+        s.kodi = Kodi.Item("Movie", "file2", 0.0, 1500.0, evening)
+        assertFalse(movie.sameAs(s.choices().single()))
+    }
+
+    @Test fun spareTimeAgreesWithTheVisibleClockEvenHalfwayThroughAMinute() {
+        s.watching = listOf(episode("a", 180_000, 2_700_000))
+        val now = evening + 30_000
+        val f = FinishBy(s.choices(), now)
+        assertEquals(evening + 50 * 60_000, f.deadline)
+        assertEquals(8L, f.selected!!.spareMinutes(now, f.deadline))
+    }
+
+    @Test fun homeWakeAndIdleDropThePreviewAndPendingOk() {
+        movie(1, 20)
+        for (leave in listOf(s::home, s::woke, s::goIdle)) {
+            s.finishBy = FinishBy(s.choices(), evening).apply { armed = true }
+            leave()
+            assertNull(s.finishBy)
+        }
+    }
+}
