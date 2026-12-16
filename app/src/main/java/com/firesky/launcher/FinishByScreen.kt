@@ -61,12 +61,16 @@ internal fun FinishByScreen(s: HomeState, f: FinishBy, now: Long) {
             Row(horizontalArrangement = Arrangement.spacedBy(z.d(18)), verticalAlignment = Alignment.CenterVertically) {
                 val action = when {
                     pick != null && !pick.fits(now, f.deadline) -> "Check again"
-                    pick != null -> s.playbackLabel(pick.card)
+                    pick != null -> "Info"
                     later != null -> "Try ${timeAt(f.times[later])}"
                     else -> "Back to Home"
                 }
-                T("OK   $action", 25f, 600, color = dark,
-                    modifier = Modifier.widthIn(max = z.d(650)).background(Color.White, pill).padding(z.d(28), z.d(16)))
+                T("OK   $action", 24f, 600, color = dark,
+                    modifier = Modifier.background(Color.White, pill).padding(z.d(25), z.d(16)))
+                if (pick != null && pick.fits(now, f.deadline)) {
+                    T("Play/Pause   ${s.playbackLabel(pick.card)}", 24f, 500, modifier = Modifier.widthIn(max = z.d(540))
+                        .background(Color(0xDB111C31), pill).border(z.d(1), Color(0x4DFFFFFF), pill).padding(z.d(25), z.d(16)))
+                }
                 if (f.another(now)) T("↓   Another", 24f, 500, modifier = Modifier
                     .background(Color(0xDB111C31), pill).border(z.d(1), Color(0x4DFFFFFF), pill).padding(z.d(25), z.d(16)))
             }

@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.key.Key
 import java.util.Calendar
 import kotlin.math.ceil
 
@@ -77,26 +78,26 @@ internal class FinishBy(private val options: List<Choice>, now: Long) {
     val shortest = options.minOfOrNull { it.ms }
     var selected by mutableStateOf(options.firstOrNull { it.fits(now, deadline) })
         private set
-    var armed = false
+    var armed: Key? = null
 
     fun later(now: Long) = shortest?.let { ms -> times.indexOfFirst { it - now >= ms + BUFFER }.takeIf { it > index } }
     fun another(now: Long) = options.count { it.fits(now, deadline) } > 1
 
     fun choose(i: Int, now: Long) {
-        armed = false
+        armed = null
         index = i
         selected = options.firstOrNull { it.fits(now, deadline) }
     }
 
     fun cycle(now: Long) {
-        armed = false
+        armed = null
         val fits = options.filter { it.fits(now, deadline) }
         selected = fits.getOrNull(fits.indexOf(selected) + 1) ?: fits.firstOrNull()
     }
 
-    /** Validate against the latest progress and provider before handing off. A replacement
-     * takes a second, deliberate OK, even when a late update arrived between down and up. */
-    fun confirm(s: HomeState, act: Actions, now: Long) {
+    /** Recheck progress and provider before showing Info or playing. A replacement
+     * always needs a fresh press, even if something changed between down and up. */
+    fun confirm(s: HomeState, now: Long, open: (Card) -> Unit) {
         val pick = selected
         if (pick == null) {
             val next = later(now)
@@ -105,8 +106,9 @@ internal class FinishBy(private val options: List<Choice>, now: Long) {
         }
         val fresh = s.choices()
         val live = fresh.firstOrNull { it.sameAs(pick) && it.fits(now, deadline) }
-        if (live != null && pick.fits(now, deadline)) act.open(live.card)
+        if (live != null && pick.fits(now, deadline)) open(live.card)
         else {
+            s.detail = null
             s.finishBy = FinishBy(fresh, now).apply {
                 choose(times.indexOf(this@FinishBy.deadline).takeIf { it >= 0 } ?: index, now)
             }

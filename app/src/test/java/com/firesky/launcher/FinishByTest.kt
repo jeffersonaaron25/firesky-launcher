@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.key.Key
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -114,11 +115,11 @@ class FinishByTest {
                 s.tryLaunch(c) { opened += s.playback(c, evening + 10_000).link; succeed }
             }
         }
-        f.confirm(s, act, evening + 10_000)
+        f.confirm(s, evening + 10_000, act::open)
         assertEquals(f, s.finishBy)
         assertFalse(s.launchPending)
         succeed = true
-        f.confirm(s, act, evening + 11_000)
+        f.confirm(s, evening + 11_000, act::open)
         assertNull(s.finishBy)
         assertEquals(listOf("page", "page"), opened)
     }
@@ -146,7 +147,7 @@ class FinishByTest {
     @Test fun homeWakeAndIdleDropThePreviewAndPendingOk() {
         movie(1, 20)
         for (leave in listOf(s::home, s::woke, s::goIdle)) {
-            s.finishBy = FinishBy(s.choices(), evening).apply { armed = true }
+            s.finishBy = FinishBy(s.choices(), evening).apply { armed = Key.DirectionCenter }
             leave()
             assertNull(s.finishBy)
         }

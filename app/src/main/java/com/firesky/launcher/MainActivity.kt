@@ -398,7 +398,7 @@ class MainActivity : ComponentActivity(), Actions {
     private fun snap() {
         val bg = s.live?.frame() ?: return
         Backdrop.keep(this, bg)
-        if (s.nearIdle() || s.brief != null || s.panel || s.detail != null || s.allApps || s.menu != null) return
+        if (s.nearIdle() || s.brief != null || s.panel || s.detail != null || s.allApps || s.menu != null || s.quickGuide) return
         val d = window.decorView
         val status = s.rects[STATUS]
         val shape = s.shape(s.focusAt)

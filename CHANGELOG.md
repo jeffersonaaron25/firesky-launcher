@@ -11,6 +11,9 @@ The release workflow publishes that section as the release notes, and stops if i
 
 ## 1.11.0 - 2026-12-16
 
+- Press OK for info and Play/Pause to watch a title
+- See what OK, Play/Pause and Menu do on the selected title
+- Learn the remote once or dismiss the guide on Home
 - Hold OK on a title to find something you can finish in time
 - Preview the sky at the end of your film or episode
 - Set a pick aside with Not tonight, or press Back to undo
