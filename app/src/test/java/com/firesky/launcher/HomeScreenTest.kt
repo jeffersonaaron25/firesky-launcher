@@ -387,6 +387,24 @@ class HomeScreenTest {
         assertEquals(3, s.tonight().count { it.kind == Kind.TITLE })
     }
 
+    @Test fun notTonightSelectsThePickThatTakesItsPlaceEvenFromAnotherService() {
+        // Services take turns in the row, so the card after the pick can fold away behind More
+        // while the same service's next title takes the pick's place.
+        s.titles = listOf(
+            Tmdb.Item(1, false, "Show 1", true, "com.netflix.ninja", "/b1.jpg", 99.0, null),
+            Tmdb.Item(3, false, "Show 3", true, "com.netflix.ninja", "/b3.jpg", 97.0, null),
+            Tmdb.Item(2, false, "Show 2", true, "com.hulu.plus", "/b2.jpg", 98.0, null),
+        )
+        s.titles.forEach { s.thumbs["t-${it.key}"] = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap() }
+        settle()
+        press(Key.DirectionRight)
+        assertEquals("t-title:t1", s.focusAt)
+        assertEquals(listOf("t-title:t1", "t-title:t2", "t-title:t3"), s.tonight().drop(1).map { it.key })
+        chooseOption("Not tonight")
+        assertEquals("t-title:t3", s.rows[1].last().key)
+        assertEquals("t-title:t3", s.focusAt)
+    }
+
     @Test fun finishByWillNotPromiseAWholeSeasonFitsUsingItsAverage() {
         s.resume = null
         suggestions(1)

@@ -473,7 +473,10 @@ class HomeState {
     /** A one-night choice never goes into the hidden list or the taste profile. */
     fun notTonight(c: Card) {
         val id = c.hideId?.takeIf { it.startsWith("title:") } ?: return
-        val next = after(c)
+        // The row as it's drawn. Services take turns in it, so the card after this one may fold
+        // away behind More while another moves into its place.
+        fun shown() = if (browsing) tonight() else tonight().atHome()
+        val at = shown().indexOfFirst { it.key == c.key }
         skipped = skippedToday + id
         skippedOn = Passed.today()
         layout?.skip(skippedOn, skipped)
@@ -483,6 +486,8 @@ class HomeState {
         toast = UNDO
         moved = true
         // Like Right into More, wait for the replacement's focus before replaying a fast OK.
+        val row = shown()
+        val next = (row.getOrNull(at) ?: row.lastOrNull() ?: dock().firstOrNull())?.key
         if (next != null) reveal = Reveal(next)
     }
 
