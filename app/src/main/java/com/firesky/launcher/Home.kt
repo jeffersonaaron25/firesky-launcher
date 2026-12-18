@@ -286,8 +286,8 @@ private fun handleKey(s: HomeState, act: Actions, e: KeyEvent, fm: FocusManager)
                 val i = f.index + if (e.key == Key.DirectionLeft) -1 else 1
                 if (i in f.times.indices) { f.choose(i, now); Sfx.move(i + 3) } else Sfx.edge()
             }
-            e.key == Key.DirectionDown -> if (!up) {
-                if (f.another(now)) { f.cycle(now); Sfx.move(4) } else Sfx.edge()
+            e.key == Key.DirectionUp || e.key == Key.DirectionDown -> if (!up) {
+                if (f.cycle(now, previous = e.key == Key.DirectionUp)) Sfx.move(4) else Sfx.edge()
             }
             isOk(e) || (isPlay(e) && f.selected != null) -> if (!up) {
                 if (e.nativeKeyEvent.repeatCount == 0) f.armed = e.key

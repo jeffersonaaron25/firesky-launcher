@@ -94,12 +94,27 @@ class FinishByPreviewTest {
         text("Two sisters").assertCountEquals(0)
         text("A diver").assertCountEquals(1)
         assertTrue(thumbnail().red > .9f)
+        press(Key.DirectionUp)
+        text("Two sisters").assertCountEquals(1)
+        text("A diver").assertCountEquals(0)
+        assertTrue(thumbnail().green > .9f)
         s.finishBy = FinishBy(emptyList(), System.currentTimeMillis())
         rule.mainClock.advanceTimeBy(200)
         text("No known running times").assertCountEquals(1)
-        text("A diver").assertCountEquals(0)
+        text("Two sisters").assertCountEquals(0)
+        text("↑").assertCountEquals(0)
         text("Drama").assertCountEquals(0)
-        assertTrue(thumbnail().red < .9f)
+        assertTrue(thumbnail().green < .9f)
+    }
+
+    @Test fun oneMatchHasNoBrowseHintAndCannotMove() {
+        film(1, "First", "Only this title fits.")
+        show()
+        text("↑").assertCountEquals(0)
+        text("1 of 1").assertCountEquals(0)
+        press(Key.DirectionUp)
+        press(Key.DirectionDown)
+        text("Only this title fits.").assertCountEquals(1)
     }
 
     @Test fun longCopyAndTwoLineTitlesStayClearOfTheRemoteAndTimes() {
@@ -116,7 +131,8 @@ class FinishByPreviewTest {
         val service = bounds("View on Orchard")
         assertTrue(story.bottom < icon.top)
         assertTrue(icon.right < service.left && icon.center.y in service.top..service.bottom)
-        assertTrue(bounds("Another").bottom < bounds("to spare").top)
+        val position = bounds("1 of 2")
+        assertTrue(service.right < position.left && position.bottom < bounds("to spare").top)
     }
 
     @Test fun onlyTheSettledTitleGetsLetteringAndItNeverLeaksIntoTheNextChoice() {

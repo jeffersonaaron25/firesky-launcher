@@ -367,6 +367,41 @@ class HomeScreenTest {
         assertTrue(s.plain)
     }
 
+    @Test fun finishByUpWrapsAndChangingTheTimeKeepsTheChosenTitleThroughInfo() {
+        episodes()
+        chooseOption("Finish by…")
+        rule.onAllNodesWithText("1 of 2", substring = true).assertCountEquals(1)
+        press(Key.DirectionUp)
+        assertEquals("t-w-Second", s.finishBy?.selected?.card?.key)
+        press(Key.DirectionRight)
+        rule.onAllNodesWithText("2 of 2", substring = true).assertCountEquals(1)
+        rule.onAllNodesWithContentDescription("Up for previous, down for next", substring = true).assertCountEquals(1)
+        val deadline = s.finishBy!!.deadline
+        press(Key.DirectionCenter); settle()
+        assertEquals("t-w-Second", s.detail?.card?.key)
+        press(Key.Back); settle()
+        assertEquals(deadline, s.finishBy?.deadline)
+        rule.onAllNodesWithText("2 of 2", substring = true).assertCountEquals(1)
+        press(Key.DirectionDown)
+        assertEquals("t-w-First", s.finishBy?.selected?.card?.key)
+        assertTrue(opened.isEmpty())
+    }
+
+    @Test fun browsingInEitherDirectionCancelsAPendingPlayPress() {
+        episodes()
+        chooseOption("Finish by…")
+        for (direction in listOf(Key.DirectionDown, Key.DirectionUp)) {
+            rule.onRoot().performKeyInput {
+                keyDown(Key.MediaPlayPause)
+                pressKey(direction)
+                keyUp(Key.MediaPlayPause)
+            }
+            settle()
+            assertTrue(opened.isEmpty())
+        }
+        assertEquals("t-w-First", s.finishBy?.selected?.card?.key)
+    }
+
     @Test fun playInFinishByInfoRechecksTheSelectionBeforeOpening() {
         episodes()
         chooseOption("Finish by…")

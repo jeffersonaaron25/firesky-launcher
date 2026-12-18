@@ -79,7 +79,7 @@ class FinishByTest {
         assertFalse(initial.any { it.key == "t-title:m12" })
         val f = FinishBy(s.choices(), evening)
         assertEquals("t-title:m12", f.selected?.card?.key)
-        assertFalse(f.another(evening))
+        assertNull(f.position(evening))
         assertEquals(initial, s.tonight())
         s.hiddenApps = setOf("service")
         assertTrue(s.choices().isEmpty())
@@ -101,6 +101,65 @@ class FinishByTest {
         f.choose(0, evening)
         assertNull(f.selected)
         assertEquals(1, f.later(evening))
+    }
+
+    @Test fun changingTimeKeepsTheSameFilmUntilItNoLongerFits() {
+        movie(1, 55)
+        movie(2, 10)
+        movie(3, 30)
+        val f = FinishBy(s.choices(), evening)
+        f.cycle(evening)
+        val chosen = f.selected!!
+        assertEquals("t-title:m3", chosen.card.key)
+        assertEquals("2 of 2", f.position(evening))
+        f.choose(3, evening) // A longer film now fits ahead of both matches.
+        assertEquals(chosen, f.selected)
+        assertEquals("3 of 3", f.position(evening))
+        f.choose(1, evening)
+        assertEquals(chosen, f.selected)
+        assertEquals("2 of 2", f.position(evening))
+        f.choose(0, evening)
+        assertEquals("t-title:m2", f.selected?.card?.key)
+        assertNull(f.position(evening))
+    }
+
+    @Test fun upAndDownWrapPastLongFilmsAndSkipTitlesAsTheyRunOutOfTime() {
+        movie(1, 10)
+        movie(2, 95)
+        movie(3, 47)
+        movie(4, 15)
+        val f = FinishBy(s.choices(), evening)
+        assertEquals("1 of 3", f.position(evening))
+        assertTrue(f.cycle(evening, previous = true))
+        assertEquals("t-title:m4", f.selected?.card?.key)
+        assertEquals("3 of 3", f.position(evening))
+        assertTrue(f.cycle(evening, previous = true))
+        assertEquals("t-title:m3", f.selected?.card?.key)
+        assertNull(f.position(evening + 1))
+        assertFalse(f.cycle(evening + 1))
+        assertEquals("t-title:m3", f.selected?.card?.key)
+        f.choose(2, evening + 1)
+        assertEquals("1 of 2", f.position(evening + 1))
+        assertTrue(f.cycle(evening + 1))
+        assertEquals("t-title:m4", f.selected?.card?.key)
+        assertTrue(f.cycle(evening + 1, previous = true))
+        assertEquals("t-title:m1", f.selected?.card?.key)
+    }
+
+    @Test fun replacementUsesTheChosenDeadlineAndNeedsAFreshPress() {
+        movie(1, 55)
+        movie(2, 10)
+        movie(3, 15)
+        val f = FinishBy(s.choices(), evening)
+        s.finishBy = f
+        f.choose(3, evening)
+        assertEquals("t-title:m2", f.selected?.card?.key)
+        s.hiddenCards = setOf("title:m2")
+        f.confirm(s, evening) { error("Replacement inherited the original press") }
+        val refreshed = s.finishBy!!
+        assertEquals(f.deadline, refreshed.deadline)
+        assertEquals("t-title:m1", refreshed.selected?.card?.key)
+        assertEquals("1 of 2", refreshed.position(evening))
     }
 
     @Test fun retryUsesTheRenewedPlaybackActionAndStaysOnTheSamePickUntilSuccess() {

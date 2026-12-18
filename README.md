@@ -190,8 +190,8 @@ The page your phone opens from the QR code walks through this too.
 | **OK** | See info for a film or show. On the info page, choose the highlighted action. On an app tile or an unnamed resume card, open the app |
 | **Left / Back** when the guide invitation appears | Open the guide or dismiss the invitation. Inside the guide, **Back** closes it without marking it done |
 | **Right** on the featured suggestion when **More** appears | Reveal the rest of the row and select the next suggestion |
-| **Left / Right** in Finish by | Change the finish time in 15-minute steps |
-| **Down** in Finish by | See another match when there's more than one |
+| **Left / Right** in Finish by | Change the finish time in 15-minute steps. Keep the same title if it still fits |
+| **Up / Down** in Finish by | See the previous or next match. The counter shows your place when several titles fit. Moving past either end wraps around |
 | **OK / Back** in Finish by | See info for the match or try a later time if offered. **Back** goes from info to the same time and match, then back to Home |
 | **Hold OK** or **Menu (☰)** | See options for a tile, including **Finish by…** on a title and **Not tonight** on a suggestion. On Settings, choose FireSky settings or Amazon home |
 | **Play/Pause** | Play or resume the highlighted title from Home, Finish by or info. Some services open the title page or app instead. From the dock, continue the first unfinished title in the row. On the music card, control the music |

@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.delay
@@ -152,8 +153,11 @@ internal fun FinishByScreen(s: HomeState, f: FinishBy, now: Long, act: Actions) 
                         T(s.playbackLabel(pick.card), 24f, 500)
                     }
                 }
-                if (f.another(now)) T("↓   Another", 24f, 500, modifier = Modifier
-                    .background(Color(0xDB111C31), pill).border(z.d(1), Color(0x4DFFFFFF), pill).padding(z.d(25), z.d(16)))
+                f.position(now)?.let { position ->
+                    T("↑ ↓   $position", 24f, 500, modifier = Modifier
+                        .semantics { contentDescription = "Match $position. Up for previous, down for next." }
+                        .background(Color(0xDB111C31), pill).border(z.d(1), Color(0x4DFFFFFF), pill).padding(z.d(25), z.d(16)))
+                }
             }
         }
         Column(Modifier.align(Alignment.BottomCenter)) {

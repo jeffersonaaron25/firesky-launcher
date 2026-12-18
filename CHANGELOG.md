@@ -15,6 +15,7 @@ The release workflow publishes that section as the release notes, and stops if i
 - Match on-screen shortcuts to the buttons on your remote
 - Learn the remote once or dismiss the guide on Home
 - See genres, a short synopsis and artwork in Finish by
+- Browse matches with Up and Down and keep a pick if it fits
 
 ## 1.11.0 - 2026-12-16
 

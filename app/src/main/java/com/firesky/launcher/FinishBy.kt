@@ -63,7 +63,7 @@ private const val MAX_CHOICES = 32
 
 /** A fixed set of quarter-hours, even across midnight. The clock advancing must never shift
  * a time under the remote, or silently switch a highlighted title to a different one. */
-internal class FinishBy(private val options: List<Choice>, now: Long) {
+internal class FinishBy(private val options: List<Choice>, now: Long, restoreDeadline: Long? = null) {
     private val start = Calendar.getInstance().apply {
         timeInMillis = now
         set(Calendar.SECOND, 0)
@@ -72,7 +72,7 @@ internal class FinishBy(private val options: List<Choice>, now: Long) {
     }.timeInMillis.let { if (it - now < STEP) it + STEP else it }
 
     val times = List(16) { start + it * STEP }
-    var index by mutableIntStateOf(2)
+    var index by mutableIntStateOf(times.indexOf(restoreDeadline).takeIf { it >= 0 } ?: 2)
         private set
     val deadline get() = times[index]
     val shortest = options.minOfOrNull { it.ms }
@@ -81,18 +81,43 @@ internal class FinishBy(private val options: List<Choice>, now: Long) {
     var armed: Key? = null
 
     fun later(now: Long) = shortest?.let { ms -> times.indexOfFirst { it - now >= ms + BUFFER }.takeIf { it > index } }
-    fun another(now: Long) = options.count { it.fits(now, deadline) } > 1
+
+    /** Only count current matches. An expired pick stays visible for Check again. */
+    fun position(now: Long): String? {
+        val pick = selected ?: return null
+        val by = deadline
+        var number = 0
+        var total = 0
+        for (choice in options) {
+            if (!choice.fits(now, by)) continue
+            total++
+            if (choice === pick) number = total
+        }
+        return if (number > 0 && total > 1) "$number of $total" else null
+    }
 
     fun choose(i: Int, now: Long) {
         armed = null
         index = i
-        selected = options.firstOrNull { it.fits(now, deadline) }
+        if (selected?.fits(now, deadline) != true) selected = options.firstOrNull { it.fits(now, deadline) }
     }
 
-    fun cycle(now: Long) {
+    fun cycle(now: Long, previous: Boolean = false): Boolean {
         armed = null
-        val fits = options.filter { it.fits(now, deadline) }
-        selected = fits.getOrNull(fits.indexOf(selected) + 1) ?: fits.firstOrNull()
+        val pick = selected ?: return false
+        val by = deadline
+        if (!pick.fits(now, by)) return false
+        val step = if (previous) -1 else 1
+        var i = options.indexOf(pick)
+        repeat(options.size - 1) {
+            i = (i + step + options.size) % options.size
+            val next = options[i]
+            if (next.fits(now, by)) {
+                selected = next
+                return true
+            }
+        }
+        return false
     }
 
     /** Recheck progress and provider before showing Info or playing. A replacement
@@ -109,9 +134,7 @@ internal class FinishBy(private val options: List<Choice>, now: Long) {
         if (live != null && pick.fits(now, deadline)) open(live.card)
         else {
             s.detail = null
-            s.finishBy = FinishBy(fresh, now).apply {
-                choose(times.indexOf(this@FinishBy.deadline).takeIf { it >= 0 } ?: index, now)
-            }
+            s.finishBy = FinishBy(fresh, now, deadline)
             s.toast = "That choice changed · Check again"
         }
     }
