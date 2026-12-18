@@ -134,6 +134,7 @@ fun settingRows(s: HomeState, act: Actions): List<SettingRow> {
             "Hidden apps", if (s.hiddenApps.isEmpty()) "None" else "${s.hiddenApps.size} · OK to show them again",
             "Hide an app by holding OK on it in All apps.", run = { if (s.hiddenApps.isNotEmpty()) { s.showHiddenApps(); s.toast = "Hidden apps are back in All apps" } },
         ),
+        SettingRow(LEARN_FIRESKY, "Remote guide", "See what the buttons do on Home and while you watch.", run = { s.quickGuide = true }),
         SettingRow("Version", version, "FireSky looks for updates by itself.", run = { act.update() }),
     )
 }

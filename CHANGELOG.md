@@ -9,6 +9,14 @@ put on a TV between releases (1.2.1, 1.2.2), which the next release always repla
 Before tagging a release, rename **Unreleased** to its version and date, like `## 1.2.0 - 2026-11-20`.
 The release workflow publishes that section as the release notes, and stops if it has none.
 
+## Unreleased
+
+- Press OK for info and Play/Pause to watch a title
+- Match on-screen shortcuts to the buttons on your remote
+- Learn the remote once or dismiss the guide on Home
+- See genres, a short synopsis and artwork in Finish by
+- Browse matches with Up and Down and keep a pick if it fits
+
 ## 1.11.0 - 2026-12-16
 
 - Hold OK on a title to find something you can finish in time

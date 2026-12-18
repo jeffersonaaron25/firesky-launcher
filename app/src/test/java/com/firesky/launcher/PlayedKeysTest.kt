@@ -66,6 +66,9 @@ class PlayedKeysTest {
         rule.mainClock.advanceTimeBy(700)
         assertEquals("t-title:t1", s.focusAt)
         rightTwiceThenOk()
+        assertEquals(emptyList<String>(), opened)
+        assertEquals("t-title:t3", s.detail?.card?.key)
+        play(listOf(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE to KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE to KeyEvent.ACTION_UP))
         assertEquals(listOf("t-title:t3"), opened)
     }
 
@@ -86,6 +89,7 @@ class PlayedKeysTest {
         assertEquals("t-title:t2", s.focusAt)
         assertEquals(emptyList<String>(), opened)
         assertNull(s.reveal)
+        assertNull(s.detail)
     }
 
     @Test fun playedPressesMoveAndOpenLikeTheRemote() {
@@ -105,6 +109,9 @@ class PlayedKeysTest {
         play(listOf(KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_CENTER,
             KeyEvent.KEYCODE_DPAD_CENTER).flatMap { listOf(it to KeyEvent.ACTION_DOWN, it to KeyEvent.ACTION_UP) })
         rule.mainClock.advanceTimeBy(500)
+        assertEquals(emptyList<String>(), opened)
+        assertEquals("t-title:m2", s.detail?.card?.key)
+        play(listOf(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE to KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE to KeyEvent.ACTION_UP))
         assertEquals(listOf("t-title:m2"), opened)
     }
 }

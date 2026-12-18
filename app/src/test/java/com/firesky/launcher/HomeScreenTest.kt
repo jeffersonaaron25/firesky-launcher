@@ -9,6 +9,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
@@ -112,7 +113,7 @@ class HomeScreenTest {
         s.watching = listOf(episode(10))
         settle()
         assertEquals("t-w-ep", s.focusAt)
-        press(Key.DirectionCenter)
+        press(Key.MediaPlayPause)
         rule.runOnIdle {
             s.back()
             s.watching = listOf(episode(25))
@@ -122,14 +123,14 @@ class HomeScreenTest {
         assertEquals("t-resume", s.first())
         assertEquals("t-w-ep", s.focusAt)
         rule.onAllNodesWithText("S2 E4 · 20 min left", substring = true).assertCountEquals(1)
-        press(Key.DirectionCenter)
+        press(Key.MediaPlayPause)
         assertEquals(listOf("t-w-ep", "t-w-ep"), opened)
         rule.runOnIdle { s.home() }
         settle()
         assertEquals("t-resume", s.focusAt)
     }
 
-    @Test fun oneActionDescribesTheSelectedVideoAndNewKeepsItsCategory() {
+    @Test fun theProviderActionDescribesTheSelectedVideoAndNewKeepsItsCategory() {
         rule.onAllNodesWithText("RESUME").assertCountEquals(0)
         rule.onAllNodesWithText("Open Netflix").assertCountEquals(1)
         s.watching = listOf(Watching.Item("com.netflix.ninja", "ep", "Last Light", 2, 4,
@@ -153,7 +154,7 @@ class HomeScreenTest {
         }
         settle()
         assertEquals("t-w-ep", s.focusAt)
-        press(Key.DirectionCenter)
+        press(Key.MediaPlayPause)
         assertEquals(listOf("t-resume", "t-w-ep"), opened)
     }
 
@@ -163,7 +164,7 @@ class HomeScreenTest {
         suggestions()
         press(Key.DirectionRight)
         assertEquals("t-title:t1", s.focusAt)
-        press(Key.DirectionCenter)
+        press(Key.MediaPlayPause)
         rule.runOnIdle {
             s.shows = mapOf("Show 1" to Shows.Info(1, emptyMap(), null, null))
             s.watching = listOf(Watching.Item("com.netflix.ninja", "ep", "Show 1", 1, 1,
@@ -335,7 +336,9 @@ class HomeScreenTest {
         press(Key.DirectionRight)
         chooseOption("Finish by…")
         assertFalse(s.plain)
-        rule.onAllNodesWithText("Sky at ", substring = true).assertCountEquals(1)
+        rule.onAllNodesWithText("Sky at ", substring = true).assertCountEquals(0)
+        rule.onAllNodesWithText("Ends around", substring = true).assertCountEquals(1)
+        rule.onAllNodesWithText("min to spare", substring = true).assertCountEquals(1)
         rule.onAllNodesWithText("Resume on Netflix", substring = true).assertCountEquals(1)
         press(Key.DirectionDown)
         rule.onAllNodesWithText("Resume on Prime Video", substring = true).assertCountEquals(1)
@@ -345,13 +348,82 @@ class HomeScreenTest {
         assertTrue(opened.isEmpty())
     }
 
+    @Test fun finishByInfoReturnsToTheSameChoiceAndCanPlayIt() {
+        episodes()
+        chooseOption("Finish by…")
+        press(Key.DirectionDown)
+        rule.onAllNodesWithText("Info", substring = true).assertCountEquals(1)
+        rule.onAllNodesWithText("Play/Pause", substring = true).assertCountEquals(0)
+        rule.onAllNodesWithContentDescription("Play/Pause").assertCountEquals(1)
+        press(Key.DirectionCenter); settle()
+        assertTrue(opened.isEmpty())
+        assertEquals("t-w-Second", s.detail?.card?.key)
+        rule.onAllNodesWithText("S2 E4", substring = true).assertCountEquals(1)
+        press(Key.Back); settle()
+        assertNull(s.detail)
+        assertEquals("t-w-Second", s.finishBy?.selected?.card?.key)
+        press(Key.DirectionCenter); press(Key.MediaPlayPause)
+        assertEquals(listOf("t-w-Second"), opened)
+        assertTrue(s.plain)
+    }
+
+    @Test fun finishByUpWrapsAndChangingTheTimeKeepsTheChosenTitleThroughInfo() {
+        episodes()
+        chooseOption("Finish by…")
+        rule.onAllNodesWithText("1 of 2", substring = true).assertCountEquals(1)
+        press(Key.DirectionUp)
+        assertEquals("t-w-Second", s.finishBy?.selected?.card?.key)
+        press(Key.DirectionRight)
+        rule.onAllNodesWithText("2 of 2", substring = true).assertCountEquals(1)
+        rule.onAllNodesWithContentDescription("Up for previous, down for next", substring = true).assertCountEquals(1)
+        val deadline = s.finishBy!!.deadline
+        press(Key.DirectionCenter); settle()
+        assertEquals("t-w-Second", s.detail?.card?.key)
+        press(Key.Back); settle()
+        assertEquals(deadline, s.finishBy?.deadline)
+        rule.onAllNodesWithText("2 of 2", substring = true).assertCountEquals(1)
+        press(Key.DirectionDown)
+        assertEquals("t-w-First", s.finishBy?.selected?.card?.key)
+        assertTrue(opened.isEmpty())
+    }
+
+    @Test fun browsingInEitherDirectionCancelsAPendingPlayPress() {
+        episodes()
+        chooseOption("Finish by…")
+        for (direction in listOf(Key.DirectionDown, Key.DirectionUp)) {
+            rule.onRoot().performKeyInput {
+                keyDown(Key.MediaPlayPause)
+                pressKey(direction)
+                keyUp(Key.MediaPlayPause)
+            }
+            settle()
+            assertTrue(opened.isEmpty())
+        }
+        assertEquals("t-w-First", s.finishBy?.selected?.card?.key)
+    }
+
+    @Test fun playInFinishByInfoRechecksTheSelectionBeforeOpening() {
+        episodes()
+        chooseOption("Finish by…")
+        press(Key.DirectionCenter)
+        assertNotNull(s.detail)
+        s.watching = s.watching.drop(1)
+        settle()
+        press(Key.MediaPlayPause)
+        assertNull(s.detail)
+        assertTrue(opened.isEmpty())
+        assertEquals("t-w-Second", s.finishBy?.selected?.card?.key)
+        press(Key.MediaPlay)
+        assertEquals(listOf("t-w-Second"), opened)
+    }
+
     @Test fun finishByLaunchesOnlyTheChosenTitleAndLeavesNoChooserBehind() {
         episodes()
         chooseOption("Finish by…")
         press(Key.DirectionRight)
         press(Key.DirectionDown)
-        press(Key.DirectionCenter)
-        press(Key.DirectionCenter)
+        press(Key.MediaPlayPause)
+        press(Key.MediaPlayPause)
         assertEquals(listOf("t-w-Second"), opened)
         assertTrue(s.plain)
         s.back()
@@ -366,7 +438,8 @@ class HomeScreenTest {
         settle()
         press(Key.DirectionCenter)
         assertTrue(opened.isEmpty())
-        press(Key.DirectionCenter)
+        assertNull(s.detail)
+        press(Key.MediaPlayPause)
         assertEquals(listOf("t-w-Second"), opened)
     }
 
@@ -424,10 +497,12 @@ class HomeScreenTest {
         settle()
         chooseOption("Finish by…")
         rule.onAllNodesWithText("No match by ", substring = true).assertCountEquals(1)
+        press(Key.MediaPlayPause)
+        rule.onAllNodesWithText("No match by ", substring = true).assertCountEquals(1)
         press(Key.DirectionCenter)
         assertTrue(opened.isEmpty())
         rule.onAllNodesWithText("Play on Kodi", substring = true).assertCountEquals(1)
-        press(Key.DirectionCenter)
+        press(Key.MediaPlayPause)
         assertEquals(listOf("t-kodi"), opened)
     }
 
@@ -440,7 +515,7 @@ class HomeScreenTest {
         chooseOption("Finish by…")
         press(Key.DirectionDown)
         rule.onAllNodesWithText("31 min", substring = true).assertCountEquals(1)
-        press(Key.DirectionCenter)
+        press(Key.MediaPlayPause)
         assertEquals(listOf("t-new-123"), opened)
     }
 
@@ -471,7 +546,8 @@ class HomeScreenTest {
         }
         settle()
         assertTrue(opened.isEmpty())
-        press(Key.DirectionCenter)
+        assertNull(s.detail)
+        press(Key.MediaPlayPause)
         assertEquals(listOf("t-w-Second"), opened)
     }
 
@@ -520,7 +596,7 @@ class HomeScreenTest {
         press(Key.Back); settle()
         assertEquals(row.take(2).map { it.key }, s.rows[1].map { it.key })
         assertEquals(row[1].key, s.focusAt)
-        press(Key.DirectionCenter)
+        press(Key.MediaPlayPause)
         assertEquals(listOf(row[1].key), opened)
     }
 
@@ -539,7 +615,7 @@ class HomeScreenTest {
         press(Key.DirectionRight)
         assertEquals("t-title:t1", s.focusAt)
         rule.onAllNodesWithText("More").assertCountEquals(0)
-        press(Key.DirectionCenter)
+        press(Key.MediaPlayPause)
         assertEquals(listOf("t-title:t1"), opened)
     }
 
@@ -943,7 +1019,7 @@ class HomeScreenTest {
         settle()
         val last = s.rects.getValue(row.last().key)
         assertTrue("last card off screen: $last of $screen", last.left >= 0 && last.right <= screen)
-        press(Key.DirectionCenter)
+        press(Key.MediaPlayPause)
         assertEquals(listOf(row.last().key), opened)
         // And back to the start, where the first card is where it began.
         repeat(row.size - 1) { press(Key.DirectionLeft) }

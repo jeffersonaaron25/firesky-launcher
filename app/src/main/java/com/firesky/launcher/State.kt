@@ -57,6 +57,9 @@ internal fun List<Card>.atHome(): List<Card> {
 /** The music card also uses RESUME, but its media keys belong to the music app. */
 internal val Card.continuing get() = (kind == Kind.RESUME || kind == Kind.KODI) && key != HomeState.MUSIC_CARD
 
+/** A bare Resume knows only the app. Every named title can show Info, even offline. */
+internal val Card.hasTitle get() = kind == Kind.TITLE || (continuing && key != "t-resume")
+
 /**
  * The best link the service offers right now, and the title page if it has one.
  * [plays] is for a link that starts playback rather than showing a page, like a file handed to Kodi.
@@ -79,7 +82,7 @@ internal class Playback(
 enum class MenuAct(val label: String) {
     FINISH_BY("Finish by…"), NOT_TONIGHT("Not tonight"),
     MOVE("Move"), HIDE("Hide"), HIDE_CARD("Hide this"), RESET("Reset the dock"), AMAZON("Amazon home"), FIRESKY("FireSky settings"),
-    ADD_DOCK("Add to dock"), UNDOCK("Remove from dock"), HIDE_APP("Hide from All apps"), DETAILS("Details"),
+    ADD_DOCK("Add to dock"), UNDOCK("Remove from dock"), HIDE_APP("Hide from All apps"),
     NOT_INTERESTED("Not interested"), LIKED("Seen it · liked it"), DISLIKED("Seen it · didn't like it")
 }
 
@@ -129,6 +132,8 @@ class HomeState {
     /** Until then OK and Play are ignored: an app is opening, and a second press would open it again. */
     @Volatile var openingUntil = 0L
     val launchPending get() = SystemClock.uptimeMillis() < openingUntil
+    /** A Play release can only launch the title that had the press. */
+    internal var playDown: Card? = null
 
     var panel by mutableStateOf(false)
     /** The day's brief, while it's up in place of the cards on the first wake of the day. */
@@ -146,6 +151,10 @@ class HomeState {
     var phoneUrl by mutableStateOf<String?>(null)
     /** The steps for the one-time setup from a computer. */
     var guide by mutableStateOf(false)
+    /** The remote guide is independent of the one-time Home button setup above. */
+    var quickGuide by mutableStateOf(false)
+    var offerGuide by mutableStateOf(false)
+        private set
     /** Whether Home opens FireSky. Fire TV allows it only after a one-time step from a computer. */
     var homeReady by mutableStateOf(true)
     /** Still filling in after a fresh start: the rows hold soft placeholders for what's on its way. */
@@ -223,9 +232,17 @@ class HomeState {
     fun load(ctx: Context) {
         val l = Layout(ctx)
         layout = l
+        offerGuide = !l.guideHidden
         order = l.order; hidden = l.hidden; hiddenCards = l.cards; added = l.added; hiddenApps = l.apps
         skippedOn = l.skippedOn
         skipped = if (skippedOn == Passed.today()) l.skipped else emptySet()
+    }
+
+    /** Both Done and an explicit dismissal retire the invitation, including after an update. */
+    fun dismissGuide() {
+        quickGuide = false
+        offerGuide = false
+        layout?.guideHidden = true
     }
 
     /** What All apps lists: everything but what you've hidden. */
@@ -385,7 +402,7 @@ class HomeState {
      * can step aside. The first few are in view as the row sits; further along, the one selected.
      */
     fun glance() {
-        if (idle || brief != null || allApps || panel || settings || guide || detail != null || menu != null || finishBy != null) return
+        if (!plain || brief != null || settings || guide) return
         val row = rows.getOrNull(1) ?: return
         val looked = row.take(IN_VIEW) + row.filter { it.key == current }
         Passed.seen(looked.mapNotNullTo(LinkedHashSet()) { c -> c.hideId?.takeIf { it.startsWith("title:") } })
@@ -419,7 +436,7 @@ class HomeState {
 
     internal fun watchingFor(c: Card) = watching.firstOrNull { it.pkg == c.pkg && it.key == c.key }
 
-    /** Look up the link again on OK. It can expire or be renewed while the card is on screen. */
+    /** Look up the link again on playback. It can expire or be renewed while the card is on screen. */
     internal fun playback(c: Card, now: Long = System.currentTimeMillis()): Playback = when (c.kind) {
         Kind.RESUME -> {
             val item = watchingFor(c)
@@ -438,8 +455,17 @@ class HomeState {
         else -> watchingFor(c)?.takeIf { it.season != null }?.let { shows[it.title] }?.let { Details.key(false, it.id) }
     }
 
-    /** The page for a card, if enough is known about its title to fill one. */
-    fun detailOf(c: Card): Detail? = detailKey(c)?.let(details::get)?.let { Detail(c, it, Detail.acts(c, it, app(YOUTUBE) != null)) }
+    /** OK never launches a named title, even if the provider hasn't supplied a synopsis. */
+    fun showInfo(c: Card) {
+        moved = true
+        Passed.opened(c.hideId)
+        val key = detailKey(c)
+        val info = details[key] ?: Details.Info(
+            key = key ?: c.key, title = c.title, overview = c.why, years = "", rated = "", length = "",
+            genres = emptyList(), score = 0.0, votes = 0, cast = emptyList(), by = "", trailer = null,
+        )
+        detail = Detail(c, info, Detail.acts(c, info, app(YOUTUBE) != null))
+    }
 
     fun openMenu(c: Card) {
         val items = when {
@@ -449,13 +475,12 @@ class HomeState {
             c.dockId != null -> listOf(MenuAct.MOVE, MenuAct.HIDE)
             // A title FireSky offered: say what you think of it, and the picks learn from that.
             c.hideId?.startsWith("title:") == true ->
-                listOfNotNull(MenuAct.NOT_TONIGHT, MenuAct.NOT_INTERESTED, MenuAct.LIKED, MenuAct.DISLIKED, MenuAct.DETAILS.takeIf { detailOf(c) != null })
-            c.hideId != null -> listOfNotNull(MenuAct.HIDE_CARD, MenuAct.DETAILS.takeIf { detailOf(c) != null })
+                listOf(MenuAct.NOT_TONIGHT, MenuAct.NOT_INTERESTED, MenuAct.LIKED, MenuAct.DISLIKED)
+            c.hideId != null -> listOf(MenuAct.HIDE_CARD)
             else -> return
         } + if (c.dockId != null && edited && !c.key.startsWith("all-")) listOf(MenuAct.RESET) else emptyList()
         menuIndex = 0; menuArmed = false
-        val viewing = c.kind == Kind.TITLE || (c.continuing && c.key != "t-resume")
-        menu = TileMenu(c, if (viewing) listOf(MenuAct.FINISH_BY) + items else items)
+        menu = TileMenu(c, if (c.hasTitle) listOf(MenuAct.FINISH_BY) + items else items)
     }
 
     /** Moves a dock tile one place along. */
@@ -622,6 +647,7 @@ class HomeState {
 
     fun home() {
         endUndo()
+        playDown = null
         finishBy = null
         stopFollowing()
         reveal = null
@@ -635,6 +661,7 @@ class HomeState {
         // FireSky's own settings and its setup guide too: Home always means the home screen.
         settings = false
         guide = false
+        quickGuide = false
         detail = null
         menu = null
         moving = null
@@ -646,6 +673,7 @@ class HomeState {
     /** Back on screen from anywhere: never straight into the idle screen, whatever happened while away. */
     fun back() {
         backTick++
+        playDown = null
         openingUntil = 0
         shown = true
         idle = false
@@ -676,7 +704,7 @@ class HomeState {
     }
 
     /** Nothing is open over the home screen. */
-    val plain get() = !idle && !allApps && !panel && detail == null && menu == null && moving == null && finishBy == null
+    val plain get() = !idle && !allApps && !panel && !quickGuide && detail == null && menu == null && moving == null && finishBy == null
 
     /** The first card: where Home and waking put you. */
     fun first(): String? = (tonight().firstOrNull() ?: dock().firstOrNull())?.key
@@ -691,12 +719,12 @@ class HomeState {
                 else -> c.key
             }
         }
-        return (if (wx != null) "wx," else "") + (if (browsing) "more," else "") +
+        return (if (wx != null) "wx," else "") + (if (browsing) "more," else "") + (if (offerGuide) "learn," else "") +
             row + "|" + dock().joinToString(",") { it.key } + ">" + selected
     }
 
     fun idleDue(now: Long = SystemClock.uptimeMillis()) =
-        shown && !idle && !allApps && !panel && detail == null && menu == null && moving == null && now - lastInput > IDLE_MS
+        shown && !idle && !allApps && !panel && !quickGuide && detail == null && menu == null && moving == null && now - lastInput > IDLE_MS
 
     fun woke() {
         home()
@@ -729,6 +757,9 @@ class HomeState {
 /** Your dock order and what you've hidden, kept across restarts. */
 private class Layout(ctx: Context) {
     private val p = ctx.getSharedPreferences("dock", Context.MODE_PRIVATE)
+    var guideHidden: Boolean
+        get() = p.getBoolean("guideHidden", false)
+        set(v) { p.edit { putBoolean("guideHidden", v) } }
     val skippedOn get() = p.getLong("skippedOn", -1L)
     val skipped get() = p.getStringSet("skipped", emptySet()).orEmpty().toSet()
     fun skip(day: Long, ids: Set<String>) {

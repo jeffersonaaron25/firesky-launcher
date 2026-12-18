@@ -398,7 +398,7 @@ class MainActivity : ComponentActivity(), Actions {
     private fun snap() {
         val bg = s.live?.frame() ?: return
         Backdrop.keep(this, bg)
-        if (s.nearIdle() || s.brief != null || s.panel || s.detail != null || s.allApps || s.menu != null) return
+        if (s.nearIdle() || s.brief != null || s.panel || s.detail != null || s.allApps || s.menu != null || s.quickGuide) return
         val d = window.decorView
         val status = s.rects[STATUS]
         val shape = s.shape(s.focusAt)
@@ -616,11 +616,14 @@ class MainActivity : ComponentActivity(), Actions {
      * A title's lettering, kept clear so it sits on the picture. Lettering that's mostly dark would
      * vanish against the dark side of the page, so that keeps the name in type instead.
      */
-    override suspend fun logo(path: String): ImageBitmap? = withContext(Dispatchers.IO) {
+    override suspend fun logo(path: String, cachedOnly: Boolean): ImageBitmap? = withContext(Dispatchers.IO) {
         synchronized(logos) { if (logos.containsKey(path)) return@withContext logos[path] }
-        val got = Tmdb.fetch(this@MainActivity, LOGO_URL + path, logoName(path))?.let { f ->
-            runCatching { BitmapFactory.decodeFile(f.path) }.getOrNull()
-        }?.takeIf { Tmdb.light(it) }?.asImageBitmap()
+        // The chooser can run before prefetch finishes. A miss mustn't block the title page later.
+        val file = if (cachedOnly) Tmdb.cachedArt(this@MainActivity, logoName(path))
+            else Tmdb.fetch(this@MainActivity, LOGO_URL + path, logoName(path))
+        if (file == null) return@withContext null
+        val got = runCatching { BitmapFactory.decodeFile(file.path) }.getOrNull()
+            ?.takeIf { Tmdb.light(it) }?.asImageBitmap()
         synchronized(logos) { logos[path] = got }
         got
     }
