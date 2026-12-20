@@ -12,6 +12,7 @@ The release workflow publishes that section as the release notes, and stops if i
 ## Unreleased
 
 - Press OK for info and Play/Pause to watch a title
+- Keep water and clouds moving when a frame runs late
 - Match on-screen shortcuts to the buttons on your remote
 - Learn the remote once or dismiss the guide on Home
 - See genres, a short synopsis and artwork in Finish by

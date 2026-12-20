@@ -23,6 +23,8 @@ out vec4 frag;
 uniform sampler2D uA;
 uniform sampler2D uB;
 uniform float uMix;
+uniform sampler2D uStill;
+uniform float uStillWeight;
 uniform float uFocus;
 uniform float uFocusY;
 uniform vec2 uTexel;
@@ -39,6 +41,8 @@ void main() {
     if (uMix <= 0.002) frag = soft(uA, uv, k);
     else if (uMix >= 0.998) frag = soft(uB, uv, k);
     else frag = mix(soft(uA, uv, k), soft(uB, uv, k), uMix);
+    // During the opening fade the moving pair still interpolates at every step.
+    if (uStillWeight > 0.0) frag = mix(frag, texture(uStill, uv), uStillWeight);
 }
 """
 

@@ -192,16 +192,17 @@ class Painter {
     /** Another place's heights, buildings and walls, and which one the texture holds now. */
     private val landBuf = ByteBuffer.allocateDirect(Places.DETAIL * 4 * 4 * 2).order(ByteOrder.nativeOrder()).asShortBuffer()
     private var landShown: Places.Land? = null
+    private var uploadedRidges = -1
+    private var boundsLand: Places.Land? = null
+    private val lowest = FloatArray(4)
+    private val highest = FloatArray(4)
     private var kind = -1
     private var fxKind = -1
-    /**
-     * The size the sky's pictures are drawn at, [w] by [h], and the screen's, [sw] by [sh]. The pictures are the
-     * design's own 1280x720, as the home screen's motion always was, and stretched to the screen as they go
-     * up: on a 1080p TV that's under half the chip's work for each, and every picture the same either way.
-     */
+    /** Still picture size and display size. Motion pictures have their own sizes below. */
     private var w = 0; private var h = 0
     private var sw = 0; private var sh = 0
     private var uA = 0; private var uB = 0; private var uMix = 0; private var uFocus = 0; private var uFocusY = 0; private var uTexel = 0
+    private var uStill = 0; private var uStillWeight = 0
     /** Whether the land is softened behind the cards in the pictures drawn now: 1, or 0 on the idle screen. */
     var focus = 1f
     /** How much, for the place being drawn: a city's lit windows are fine detail, which softening smears, so it gets less. */
@@ -352,6 +353,13 @@ class Painter {
     }
 
     fun init(width: Int, height: Int, cat: Heavens.Catalog?) {
+        // A replacement EGL context has no textures or compiled programs from the old one.
+        trimmed = false; motionReady = false; idleReady = false
+        invalidateBake()
+        progBake = 0; progAll = 0; progWater = 0
+        hasSky = false; skyProg = 0; dotProg = 0
+        locs.clear()
+        kind = -1; fxKind = -1; landShown = null; uploadedRidges = -1; boundsLand = null
         sw = width; sh = height
         // The stills are drawn at the screen's own size: at the design's 1280x720, stretched, the land's
         // edges, the city's windows and the stars went soft.
@@ -361,6 +369,8 @@ class Painter {
         uA = GLES30.glGetUniformLocation(blend, "uA")
         uB = GLES30.glGetUniformLocation(blend, "uB")
         uMix = GLES30.glGetUniformLocation(blend, "uMix")
+        uStill = GLES30.glGetUniformLocation(blend, "uStill")
+        uStillWeight = GLES30.glGetUniformLocation(blend, "uStillWeight")
         uFocus = GLES30.glGetUniformLocation(blend, "uFocus")
         uFocusY = GLES30.glGetUniformLocation(blend, "uFocusY")
         uTexel = GLES30.glGetUniformLocation(blend, "uTexel")
@@ -399,13 +409,8 @@ class Painter {
         texture(5, null, true, true)
         target(0, 6, w, h)
         target(1, 7, w, h)
-        target(2, 8, DRIFT_W, DRIFT_H)
-        aw = min(w, AMBIENT_W); ah = min(h, AMBIENT_H)
-        target(5, 12, aw, ah)
-        target(6, 13, aw, ah)
         // Where a picture is drawn before the land behind the cards is softened into its place.
         target(7, 14, w, h)
-        target(8, 15, aw, ah)
         setUp(prog)
         loc = locs.getValue(prog)
         // The baked picture is read on a unit of its own, by the motion's shaders only: the scene's own never
@@ -563,15 +568,20 @@ class Painter {
     }
 
     /** The scene's settings for drawing [f] now, [tw] pixels wide, into version [p] of its shader. */
-    private fun scene(f: Flow, tw: Int, t: Float, falling: Boolean, late: Boolean, p: Int = prog) {
+    private fun scene(f: Flow, tw: Int, t: Float, falling: Boolean, late: Boolean, p: Int = prog, movingMs: Long = -1) {
         GLES30.glUseProgram(p)
         loc = locs.getValue(p)
-        halves.position(0)
-        for (i in 0 until 4) { val r = f.ridge[i]; for (j in 0 until POINTS) halves.put(Half.toHalf(r[j])) }
-        halves.position(0)
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[0])
-        GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, POINTS, 4, GLES30.GL_RED, GLES30.GL_HALF_FLOAT, halves)
+        // Moving water, clouds and stars all use the same ridge texture between changes of scene.
+        val changed = uploadedRidges != f.ridgeVersion
+        if (changed) {
+            halves.position(0)
+            for (i in 0 until 4) { val r = f.ridge[i]; for (j in 0 until POINTS) halves.put(Half.toHalf(r[j])) }
+            halves.position(0)
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[0])
+            GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, POINTS, 4, GLES30.GL_RED, GLES30.GL_HALF_FLOAT, halves)
+            uploadedRidges = f.ridgeVersion
+        }
         // Another place's land goes up only when it changes: it stays put while the sky moves.
         val land = f.land
         if (land != null && land !== landShown) {
@@ -593,12 +603,19 @@ class Painter {
         // Where each ridge begins and ends on screen, with a pixel or two to spare for its soft edge.
         val hv = heaven
         val hz = 720f * v[Sky.HZ] + (hv?.lift ?: 0f)
+        // The horizon moves with the camera, but these height ranges belong to the land.
+        if (boundsLand !== land || (land == null && changed)) {
+            for (i in 0 until 4) {
+                val r = land?.height?.get(i) ?: f.ridge[i]
+                var lo = r[0]; var hi = r[0]
+                for (j in 1 until r.size) { if (r[j] < lo) lo = r[j]; if (r[j] > hi) hi = r[j] }
+                lowest[i] = lo; highest[i] = hi
+            }
+            boundsLand = land
+        }
         for (i in 0 until 4) {
-            val r = land?.height?.get(i) ?: f.ridge[i]
             val base = if (land != null) hz + land.base[i] else hz - (3 - i) * 30f
-            var lo = r[0]; var hi = r[0]
-            for (j in 1 until r.size) { if (r[j] < lo) lo = r[j]; if (r[j] > hi) hi = r[j] }
-            top[i] = base - hi - 3f; bot[i] = base - lo + 3f
+            top[i] = base - highest[i] - 3f; bot[i] = base - lowest[i] + 3f
         }
         GLES30.glUniform1i(loc.getValue("uSpace"), if (land?.kind == Places.SPACE) 1 else 0)
         GLES30.glUniform1i(loc.getValue("uOff"), off)
@@ -686,8 +703,10 @@ class Painter {
         GLES30.glUniform1f(loc.getValue("uSunA"), if (hv != null && !hv.sunIn) 0f else v[Sky.SUN_A])
         GLES30.glUniform1f(loc.getValue("uPan"), hv?.pan ?: 0f)
         GLES30.glUniform1f(loc.getValue("uLift"), hv?.lift ?: 0f)
-        GLES30.glUniform1f(loc.getValue("uDrift"), drift.step(SystemClock.uptimeMillis(), wind * speed))
-        GLES30.glUniform1f(loc.getValue("uWave"), waves.step(SystemClock.uptimeMillis(), 1f))
+        // Preparing a band of static land must not advance the clouds or water between pictures.
+        val now = SystemClock.uptimeMillis()
+        GLES30.glUniform1f(loc.getValue("uDrift"), if (p == progBake) drift.at else drift.step(now, wind * speed, movingMs))
+        GLES30.glUniform1f(loc.getValue("uWave"), if (p == progBake) waves.at else waves.step(now, 1f, movingMs))
         GLES30.glUniform1f(loc.getValue("uSlant"), Wind.slant(wind, speed))
         // The balloon only drifts across the moving picture: caught in a still, it would hang there.
         GLES30.glUniform4f(loc.getValue("uBalloon"), balloon[0], balloon[1], balloon[2], if (falling && !space) balloon[3] else 0f)
@@ -717,7 +736,11 @@ class Painter {
      * A still drawn a band at a time, a band a frame, so the chip is never busy for long enough to hold
      * up the cards. The scene's settings are made once, here, so every band matches.
      */
-    fun stillBegin(f: Flow, t: Float, late: Boolean) = scene(f, w, t, false, late)
+    fun stillBegin(f: Flow, t: Float, late: Boolean) {
+        // Stills overwrite the same scratch texture used for the motion background.
+        invalidateBake()
+        scene(f, w, t, false, late)
+    }
 
     /** Band [i] of [n], from the bottom of the picture, sent to the chip now rather than saved up. */
     fun stillBand(i: Int, n: Int) {
@@ -773,8 +796,10 @@ class Painter {
         GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glFlush()
+        // Leave a fresh frame for the first motion part, even after the final startup band.
+        val hadPicture = baked
         if (++bakeBand == BAKE_BANDS) { bakeBand = -1; baked = true }
-        return baked
+        return hadPicture
     }
 
     /** For measuring, from adb: the motion drawn this wide, rather than as its place suits; 0 for that. */
@@ -787,7 +812,7 @@ class Painter {
      */
     fun fitMotion(land: Places.Land?) {
         val want = if (motionWidth > 0) min(sw, motionWidth) else if (bakeMode(land) == 2) sw else min(sw, AMBIENT_W)
-        if (want != aw) ambientSize(want)
+        if (!motionReady || want != aw) ambientSize(want)
     }
 
     /**
@@ -848,6 +873,8 @@ class Painter {
     /** The pictures given back while another app is in front, which are made again on the way back. */
     private var trimmed = false
     private var hasSky = false
+    private var motionReady = false
+    private var idleReady = false
 
     /**
      * Another app is in front: every picture but the two stills goes, which on a 1080p TV is about 20 MB the
@@ -856,6 +883,7 @@ class Painter {
     fun trim() {
         if (trimmed || w == 0) return
         trimmed = true
+        motionReady = false; idleReady = false
         invalidateBake()
         val units = if (hasSky) intArrayOf(1, 11, 8, 12, 13, 15, 14) else intArrayOf(8, 12, 13, 15, 14)
         for (u in units) {
@@ -865,30 +893,28 @@ class Painter {
         }
     }
 
-    /** Back in front: the pictures [trim] gave back, made again. Before anything is drawn. */
+    /** Restore just the sky and still scratch space. Motion and idle targets wait for first use. */
     fun untrim() {
         if (!trimmed) return
         trimmed = false
         if (hasSky) { target(3, 1, w, h); target(4, 11, w / MILKY_DIV, h / MILKY_DIV) }
-        target(2, 8, DRIFT_W, DRIFT_H)
-        target(5, 12, aw, ah)
-        target(6, 13, aw, ah)
-        target(8, 15, aw, ah)
         target(7, 14, w, h)
     }
 
     /** What's on screen, picture [from] giving way to [to] by [mix], kept as still [slot] without drawing the scene again. */
-    fun keep(from: Int, to: Int, mix: Float, slot: Int) {
+    fun keep(from: Int, to: Int, mix: Float, stillWeight: Float, slot: Int) {
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo[slot])
-        present(from, to, mix, w, h)
+        present(from, to, mix, w, h, 6 + (1 - slot), stillWeight)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
     }
 
-    private fun present(a: Int, b: Int, mix: Float, vw: Int = sw, vh: Int = sh) {
+    private fun present(a: Int, b: Int, mix: Float, vw: Int = sw, vh: Int = sh, still: Int = a, stillWeight: Float = 0f) {
         GLES30.glUseProgram(blend)
         GLES30.glUniform1i(uA, a)
         GLES30.glUniform1i(uB, b)
         GLES30.glUniform1f(uMix, mix)
+        GLES30.glUniform1i(uStill, still)
+        GLES30.glUniform1f(uStillWeight, stillWeight)
         // The pictures are already softened where they should be.
         GLES30.glUniform1f(uFocus, 0f)
         // A step of the picture shown: the half-size one, stretched, has steps twice as big.
@@ -942,29 +968,15 @@ class Painter {
         GLES30.glDisable(GLES30.GL_BLEND)
     }
 
-    /**
-     * A frame of the home screen's gentle motion, with rain and snow left as cloud as in a still:
-     * straight onto the screen, or at [half] size and stretched, as the idle screen draws.
-     */
-    /** The size the home screen's motion is drawn at: the design's own 1280x720, or the screen's if smaller. */
+    /** The size of the three Home motion targets, selected by [fitMotion]. */
     private var aw = AMBIENT_W; private var ah = AMBIENT_H
 
-    /** For measuring, from adb: the motion drawn [width] wide instead. GL thread. */
-    fun ambientSize(width: Int) {
+    private fun ambientSize(width: Int) {
         aw = min(w, width); ah = aw * h / w
         target(5, 12, aw, ah)
         target(6, 13, aw, ah)
         target(8, 15, aw, ah)
-    }
-
-    /**
-     * Draws a frame of the home screen's gentle motion into motion picture [slot] (0 or 1), all of it:
-     * the water runs on down behind the cards, and kept still there it showed.
-     */
-    fun ambientDraw(f: Flow, t: Float, late: Boolean, slot: Int) {
-        ambientBegin(f, t, late)
-        for (i in 1 until MOTION_PARTS - 1) ambientPart(i)
-        ambientEnd(slot)
+        motionReady = true
     }
 
     /** How many parts a frame of motion is drawn in (see [ambientBegin]). */
@@ -979,12 +991,12 @@ class Painter {
      * screen; a part on each of the frames running, each has time to spare. Nothing else is drawn with
      * its shader in between.
      */
-    fun ambientBegin(f: Flow, t: Float, late: Boolean) {
+    fun ambientBegin(f: Flow, t: Float, late: Boolean, movingMs: Long) {
         val mode = bakeMode(f.land)
         val mp = if (mode > 0) motionProgram(mode) else 0
         // The picture comes first (see [bakeStep]); without it, the frame is drawn as a still is.
         motionUse = if (mp > 0 && baked) mp else prog
-        scene(f, aw, t, false, late, motionUse)
+        scene(f, aw, t, false, late, motionUse, movingMs)
         ambientPart(0)
     }
 
@@ -1017,6 +1029,7 @@ class Painter {
     private fun soften(src: Int, sw: Int, sh: Int, dst: Int) {
         GLES30.glUseProgram(blend)
         GLES30.glUniform1i(uA, src); GLES30.glUniform1i(uB, src); GLES30.glUniform1f(uMix, 0f)
+        GLES30.glUniform1i(uStill, src); GLES30.glUniform1f(uStillWeight, 0f)
         GLES30.glUniform1f(uFocus, if (off and 8 != 0) 0f else focus * focusK)
         GLES30.glUniform1f(uFocusY, landTop)
         GLES30.glUniform2f(uTexel, 1f / sw, 1f / sh)
@@ -1025,8 +1038,9 @@ class Painter {
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
     }
 
-    /** The motion on screen: picture [from] giving way to [to] (texture units: 6 and 7 the stills, 12 and 13 the motion), by [mix]. */
-    fun ambientShow(from: Int, to: Int, mix: Float) = present(from, to, mix)
+    /** The first fade needs the original still as well as both motion pictures. */
+    fun ambientShow(from: Int, to: Int, mix: Float, still: Int, stillWeight: Float) =
+        present(from, to, mix, still = 6 + still, stillWeight = stillWeight)
 
     /** The old way, for measuring from adb: each frame drawn straight onto the screen at its full size. */
     fun ambient(f: Flow, t: Float, late: Boolean) {
@@ -1040,6 +1054,10 @@ class Painter {
 
     /** The moving scene for the idle screen: a smaller picture, stretched. */
     fun moving(f: Flow, t: Float, late: Boolean) {
+        if (!idleReady) {
+            target(2, 8, DRIFT_W, DRIFT_H)
+            idleReady = true
+        }
         scene(f, DRIFT_W, t, true, late)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo[2])
         GLES30.glViewport(0, 0, DRIFT_W, DRIFT_H)
@@ -1202,12 +1220,14 @@ class LiveView(ctx: Context, private val onFail: () -> Unit, private val onDrawn
     private var ambient = false
     /** What's on screen is a frame of motion, which the still behind it no longer matches. */
     private var shownAmbient = false
-    private var ambientLast = 0L
+    private var refreshHz = 60f
+    private lateinit var timing: MotionTiming
+    private lateinit var blend: MotionBlend
     private var ambientSnap = 0L
     private var ambientFrom = 0L; private var ambientDrawn = 0; private var ambientWorkNs = 0L; private var ambientWorstNs = 0L
     /** For measuring: the frames of motion drawn afresh, rather than faded between, and how long each took. */
     private var sharpN = 0; private var sharpNs = 0L; private var sharpWorstNs = 0L
-    /** For measuring: frames after the first that took longer than their time on screen, and the worst of them. */
+    /** Count late presentation intervals separately from the time spent submitting GPU work. */
     private var lateTicks = 0; private var laterNs = 0L
     /** From adb, for measuring: frames a second, half size or full, and waiting for the chip to finish each frame. */
     @Volatile private var ambientFps = AMBIENT_FPS
@@ -1301,9 +1321,14 @@ class LiveView(ctx: Context, private val onFail: () -> Unit, private val onDrawn
     }
 
     /** A key was pressed: the motion stops where it is, and comes back after a few quiet seconds. */
-    fun poke() = h.post {
+    fun poke() = h.postAtFrontOfQueue {
         lastPoke = SystemClock.uptimeMillis()
         stopAmbient()
+        // Another key can arrive after a focus change but before its sky is drawn.
+        if (focusWaiting) {
+            h.removeCallbacks(focusSettled)
+            h.postDelayed(focusSettled, FOCUS_SETTLE_MS)
+        }
         maybeAmbient()
     }
 
@@ -1337,27 +1362,36 @@ class LiveView(ctx: Context, private val onFail: () -> Unit, private val onDrawn
     private fun startAmbient() {
         // A fade, the station or fireworks have the screen; the motion starts again when they're done.
         if (!ready || !active || idle || !calm || ambient || !Prefs.motion || fade >= 0f || band >= 0 || animating || sparkling || !moves()) return
-        ambient = true
-        painter.invalidateBake()
+        // A tap that left the landscape alone can reuse it. Save the exact last blend before
+        // either motion texture is reused, including any part of the opening fade still visible.
+        matchStill()
         painter.fitMotion(flow.land)
-        ambientLast = 0L
-        ambientFrom = SystemClock.uptimeMillis(); ambientDrawn = 0; ambientWorkNs = 0; ambientWorstNs = 0
+        val now = SystemClock.uptimeMillis()
+        if (now - ambientSnap > AMBIENT_SNAP_MS) {
+            flow.snap(minuteNow(), sun)
+            ambientSnap = now
+            painter.refreshBake()
+        }
+        ambient = true
+        timing = MotionTiming(if (ambientHalf) refreshHz else 20f, ambientFps)
+        blend = MotionBlend()
+        ambientFrom = now; ambientDrawn = 0; ambientWorkNs = 0; ambientWorstNs = 0
         sharpN = 0; sharpNs = 0; sharpWorstNs = 0; lateTicks = 0; laterNs = 0
-        ambFirst = true; ambAt = 0L; ambNext = -1
+        ambPart = 0
         ambientRunHalf = ambientHalf
-        h.post(ambientTick)
+        choreo.postFrameCallback(ambientTick)
     }
 
     private fun stopAmbient() {
         h.removeCallbacks(settle)
         if (!ambient) return
         ambient = false
-        h.removeCallbacks(ambientTick)
-        if (ambientDrawn > 0) Log.i(TAG, "motion %.0f s: %d frames, %.1f ms each, worst %.1f%s".format(
+        choreo.removeFrameCallback(ambientTick)
+        if (ambientDrawn > 0) Log.i(TAG, "motion %.0f s: %d frames, %.1f ms each, worst %.1f, target %d fps, %d late, longest interval %.1f ms".format(
             (SystemClock.uptimeMillis() - ambientFrom) / 1000.0, ambientDrawn, ambientWorkNs / 1e6 / ambientDrawn, ambientWorstNs / 1e6,
-            if (ambientRunHalf) " (half size)" else ""))
-        if (sharpN > 0) Log.i(TAG, "motion drawn %d times, %.1f ms each, worst %.1f; after the first, %d of %d frames over %d ms, worst %.1f".format(
-            sharpN, sharpNs / 1e6 / sharpN, sharpWorstNs / 1e6, lateTicks, ambientDrawn, 1000 / SHOW_FPS, laterNs / 1e6))
+            timing.fps, lateTicks, laterNs / 1e6))
+        if (sharpN > 0) Log.i(TAG, "motion drawn %d times, %.1f ms each, worst %.1f".format(
+            sharpN, sharpNs / 1e6 / sharpN, sharpWorstNs / 1e6))
     }
 
     /**
@@ -1370,100 +1404,96 @@ class LiveView(ctx: Context, private val onFail: () -> Unit, private val onDrawn
         // Measuring draws straight onto the screen, with no picture of its own to keep.
         if (shownFrom < 0) { painter.still(flow, cur, clock(), lateNow()); return }
         // Into the other picture, since the one on screen may be what the motion was fading from.
-        painter.keep(shownFrom, shownTo, shownMix, 1 - cur)
+        painter.keep(shownFrom, shownTo, shownMix, shownStill, 1 - cur)
         cur = 1 - cur
     }
 
     /** What the motion last put on screen: picture [shownFrom] giving way to [shownTo], by [shownMix]. */
-    private var shownFrom = 6; private var shownTo = 6; private var shownMix = 0f
+    private var shownFrom = 6; private var shownTo = 6; private var shownMix = 0f; private var shownStill = 0f
 
-    /** The motion's own pictures: which holds the newest, what's on screen giving way to what, and since when. */
-    private var ambSlot = 0
-    private var ambFrom = 0; private var ambTo = 0
-    private var ambAt = 0L
-    private var ambDrawn = 0L
-    private var ambFirst = true
-    /** The motion picture a frame is being drawn into, part [ambPart] of it done, or -1. */
-    private var ambNext = -1
+    /** Timing for the presentation log and optional GPU measurements. */
+    private var lastShowNs = 0L
+    private var pictureWorkNs = 0L
+    /** Parts completed in the scratch texture. Zero means no picture underway. */
     private var ambPart = 0
 
-    /**
-     * The home screen's gentle motion. A sharp frame is drawn five times a second and the screen
-     * fades from each to the next twenty times a second, so the motion is smooth, the picture stays
-     * at the design's full size, and the chip has time to spare. It starts by fading in over the still.
-     */
-    private val ambientTick = object : Runnable {
-        override fun run() {
+    /** Prepare at most one band or one part of a motion picture per presentation, even at startup. */
+    private fun motionPicture(ns: Long) {
+        val now = ns / 1_000_000L
+        if (ambPart == 0) {
+            if (!blend.ready && !painter.bakeStep(flow, clock(), lateNow())) return
+            if (!timing.picture(ns)) {
+                painter.bakeStep(flow, clock(), lateNow())
+                return
+            }
+            if (now - ambientSnap > AMBIENT_SNAP_MS) {
+                flow.snap(minuteNow(), sun)
+                ambientSnap = now
+                painter.refreshBake()
+            }
+        }
+        val start = System.nanoTime()
+        when (ambPart) {
+            0 -> {
+                sky(timing.elapsedMs / 1000f, painter.off and 4 == 0)
+                painter.ambientBegin(flow, clock(), lateNow(), timing.elapsedMs)
+                pictureWorkNs = 0
+            }
+            painter.motionParts - 1 -> {
+                painter.ambientEnd(blend.next)
+                blend.complete(ns)
+            }
+            else -> painter.ambientPart(ambPart)
+        }
+        ambPart = (ambPart + 1) % painter.motionParts
+        if (ambientFinish) {
+            GLES30.glFinish()
+            pictureWorkNs += System.nanoTime() - start
+            if (ambPart == 0) {
+                sharpN++; sharpNs += pictureWorkNs
+                sharpWorstNs = maxOf(sharpWorstNs, pictureWorkNs)
+            }
+        }
+    }
+
+    /** Choreographer runs on the GL thread. A missed refresh never queues a burst of renders. */
+    private val ambientTick = object : Choreographer.FrameCallback {
+        override fun doFrame(ns: Long) {
             if (!ambient) return
-            if (!ready || !active || idle || fade >= 0f || band >= 0 || animating || sparkling || !moves()) { stopAmbient(); return }
-            val t0 = System.nanoTime()
-            val now = SystemClock.uptimeMillis()
-            val firstTick = ambFirst
-            if (!ambientRunHalf) {
+            if (!ready || !active || idle || !calm || fade >= 0f || band >= 0 || animating || sparkling || !moves()) {
+                stopAmbient()
+                return
+            }
+            choreo.postFrameCallback(this)
+            if (!timing.tick(ns)) return
+            val start = System.nanoTime()
+            if (ambientRunHalf) {
+                motionPicture(ns)
+                if (!blend.ready) return
+                shownFrom = 12 + blend.from
+                shownTo = 12 + blend.to
+                shownMix = blend.mix(ns, ambientFps)
+                shownStill = blend.still(ns)
+                painter.ambientShow(shownFrom, shownTo, shownMix, cur, shownStill)
+            } else {
                 // For measuring only: every frame drawn straight onto the screen.
-                val dt = if (ambientLast == 0L) 0f else ((now - ambientLast) / 1000f).coerceAtMost(.25f)
-                ambientLast = now
-                sky(dt, true)
+                sky(if (ambientDrawn == 0) 0f else ((ns - lastShowNs) / 1e9f).coerceIn(0f, .25f), true)
                 painter.ambient(flow, clock(), lateNow())
                 shownFrom = -1
-            } else {
-                val first = ambFirst
-                val due = first || (ambNext < 0 && now - ambDrawn >= 1000L / ambientFps)
-                // The picture of the scene, a band at a time, on the frames between new ones. Until there's
-                // one at all, the still stays on screen as it is.
-                if (first || (!due && ambNext < 0)) {
-                    if (!painter.bakeStep(flow, clock(), lateNow())) { h.postDelayed(this, 1000L / SHOW_FPS); return }
-                }
-                // A new frame's next part, a part a frame; after the last, the screen starts on its way to it.
-                if (ambNext >= 0) {
-                    val s0 = System.nanoTime()
-                    if (++ambPart < painter.motionParts - 1) painter.ambientPart(ambPart)
-                    else {
-                        painter.ambientEnd(ambNext)
-                        ambFrom = ambTo; ambTo = 12 + ambNext; ambSlot = ambNext; ambAt = now
-                        ambNext = -1
-                    }
-                    if (ambientFinish) { GLES30.glFinish(); sharpNs += System.nanoTime() - s0 }
-                } else if (due) {
-                    val dt = if (ambientLast == 0L) 0f else ((now - ambientLast) / 1000f).coerceAtMost(.5f)
-                    ambientLast = now
-                    // The light keeps up with the hour while the picture moves, so nothing has to stop it to catch up.
-                    if (now - ambientSnap > AMBIENT_SNAP_MS) { flow.snap(minuteNow(), sun); ambientSnap = now; painter.refreshBake() }
-                    sky(dt, painter.off and 4 == 0)
-                    val slot = if (first) 0 else 1 - ambSlot
-                    val s0 = System.nanoTime()
-                    ambDrawn = now
-                    if (first) {
-                        // The first in one go: the still is on screen meanwhile, and the fade in from it
-                        // starts with this frame, however long the picture took.
-                        painter.ambientDraw(flow, clock(), lateNow(), slot)
-                        ambFrom = 6 + cur; ambTo = 12 + slot; ambSlot = slot; ambAt = now
-                        ambientFrom = now
-                        ambFirst = false
-                    } else {
-                        painter.ambientBegin(flow, clock(), lateNow())
-                        ambNext = slot; ambPart = 0
-                    }
-                    if (ambientFinish) {
-                        GLES30.glFinish()
-                        val d = System.nanoTime() - s0
-                        sharpN++; sharpNs += d; if (d > sharpWorstNs) sharpWorstNs = d
-                    }
-                }
-                // The first fade, from the still, is slow; after that each frame gives way to the next.
-                val fading = now - ambientFrom < AMBIENT_FADE_MS
-                val from = if (fading) 6 + cur else ambFrom
-                val k = if (fading) (now - ambientFrom) / AMBIENT_FADE_MS.toFloat() else ((now - ambAt) * ambientFps / 1000f).coerceIn(0f, 1f)
-                painter.ambientShow(from, ambTo, k)
-                shownFrom = from; shownTo = ambTo; shownMix = k
             }
             if (ambientFinish) GLES30.glFinish()
             swap()
             shownAmbient = true
-            val work = System.nanoTime() - t0
-            ambientDrawn++; ambientWorkNs += work; if (work > ambientWorstNs) ambientWorstNs = work
-            if (!firstTick) { if (work > 1_000_000_000L / SHOW_FPS) lateTicks++; if (work > laterNs) laterNs = work }
-            h.postDelayed(this, (1000L / SHOW_FPS - work / 1_000_000).coerceAtLeast(1))
+            val end = System.nanoTime()
+            val work = end - start
+            if (ambientDrawn > 0) {
+                val gap = ns - lastShowNs
+                if (gap > 1_000_000_000L / timing.fps + 12_000_000L) lateTicks++
+                laterNs = maxOf(laterNs, gap)
+            }
+            lastShowNs = ns
+            ambientDrawn++; ambientWorkNs += work; ambientWorstNs = maxOf(ambientWorstNs, work)
+            timing.presented(ns, end - ns)
         }
     }
 
@@ -1481,7 +1511,7 @@ class LiveView(ctx: Context, private val onFail: () -> Unit, private val onDrawn
             }
             if (ready && active && calm && !ambient && SystemClock.uptimeMillis() - lastPoke > ambientAfter) maybeAmbient()
             // A still screen, a while after the last press: a good moment to make the motion's shaders, if they aren't yet.
-            if (warming && ready && active && !idle && !ambient && fade < 0f && band < 0 && SystemClock.uptimeMillis() - lastPoke > PREWARM_AFTER_MS) warming = painter.prewarm()
+            if (warming && ready && active && calm && Prefs.motion && !idle && !ambient && fade < 0f && band < 0 && SystemClock.uptimeMillis() - lastPoke > PREWARM_AFTER_MS) warming = painter.prewarm()
             if (ready && active && !idle && cat != null && fade < 0f && band < 0 && !animating && !ambient) {
                 sky(1f, false)
                 val every = if (skyF.dark > 0f || skyF.dotCount > 0) 30_000L else 300_000L
@@ -1496,6 +1526,7 @@ class LiveView(ctx: Context, private val onFail: () -> Unit, private val onDrawn
 
     /** The scene as it is now, swapped in without a fade: the stars have moved a pixel. */
     private fun quick() {
+        matchStill()
         apply()
         flow.snap(minuteNow(), sun)
         sky(0f, true)
@@ -1505,8 +1536,10 @@ class LiveView(ctx: Context, private val onFail: () -> Unit, private val onDrawn
     }
 
     override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+        val rate = display?.refreshRate ?: 60f
         h.post {
             runCatching {
+                refreshHz = rate
                 egl(st)
                 cat = runCatching { Heavens.catalog(context) }.onFailure { Log.w(TAG, "no star catalogue", it) }.getOrNull()
                 painter.font = runCatching { context.resources.getFont(R.font.outfit) }.getOrNull()
@@ -1528,6 +1561,11 @@ class LiveView(ctx: Context, private val onFail: () -> Unit, private val onDrawn
 
     override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
         h.post {
+            stopAmbient()
+            shownAmbient = false
+            idleDrawn = false; idleKept = false
+            band = -1; fade = -1f; queued = -1f
+            warming = true
             ready = false
             glUp = false
             h.removeCallbacks(firstLightLate)
@@ -1602,7 +1640,7 @@ class LiveView(ctx: Context, private val onFail: () -> Unit, private val onDrawn
      */
     private fun scene(seconds: Float) {
         if (!ready) return
-        if (fade >= 0f) { queued = seconds; return }
+        if (!active || fade >= 0f) { queued = seconds; return }
         stopAmbient()
         matchStill()
         apply()
@@ -1742,8 +1780,10 @@ class LiveView(ctx: Context, private val onFail: () -> Unit, private val onDrawn
     fun focus(id: String?, hue: FloatArray?) = h.post {
         // The same tile with a new colour, its picture's own just worked out: no reason to hurry.
         val same = id == focusId
+        val land = landFor(id)
+        if (ready && same && flow.tint.contentEquals(hue) && flow.land === land) return@post
         focusId = id
-        flow.target(id?.let(Sky::shape), hue, landFor(id))
+        flow.target(id?.let(Sky::shape), hue, land)
         if (!ready) { firstLight(); return@post }
         if (idle) return@post
         // Passing over tiles draws nothing: the sky follows once the selection rests.
@@ -1843,6 +1883,7 @@ class LiveView(ctx: Context, private val onFail: () -> Unit, private val onDrawn
             ambientFinish = i.getBooleanExtra("finish", false)
             ambientAfter = i.getLongExtra("after", AMBIENT_AFTER_MS).coerceAtLeast(0)
             painter.off = i.getIntExtra("off", 0)
+            painter.invalidateBake()
             painter.motionWidth = i.getIntExtra("width", 0)
             bands = i.getIntExtra("bands", BANDS).coerceIn(1, 60)
             Log.i(TAG, "motion test: $ambientFps fps, half $ambientHalf, finish $ambientFinish, after $ambientAfter ms")
@@ -1928,8 +1969,15 @@ class LiveView(ctx: Context, private val onFail: () -> Unit, private val onDrawn
     fun resume() {
         waiting = true
         h.post {
+            // The two stills survived trim. Submit the paused blend before restoring the sky
+            // and scratch space. A queued scene (including a preview reset) must go first.
+            val restored = ready && !active && !idle && queued < 0f
+            if (restored) {
+                if (fade >= 0f) painter.show(cur, 1 - cur, smooth(fade)) else painter.show(cur, cur, 0f)
+                swap()
+            }
             if (ready) { painter.untrim(); sky(0f, true) }
-            active = true; dirty = true; animating = false; lastPoke = SystemClock.uptimeMillis(); wakeLoop(); maybeAmbient()
+            active = true; dirty = !restored; animating = false; lastPoke = SystemClock.uptimeMillis(); wakeLoop(); maybeAmbient()
             if (ready && queued >= 0f && fade < 0f) { val q = queued; queued = -1f; scene(q) }
         }
     }
@@ -1969,11 +2017,8 @@ class LiveView(ctx: Context, private val onFail: () -> Unit, private val onDrawn
          * while you browse doubled the slow frames of the tiles, so it waits for a pause.
          */
         const val AMBIENT_AFTER_MS = 3_000L
-        /** Sharp frames of the home screen's motion a second, and how often the screen fades between them. */
+        /** New pictures of the home screen each second. Blends follow the display separately. */
         const val AMBIENT_FPS = 5
-        const val SHOW_FPS = 20
-        /** The motion fades in over the still this long, and keeps its light current this often. */
-        const val AMBIENT_FADE_MS = 1200L
         const val AMBIENT_SNAP_MS = 15_000L
         const val SLOW_FADE_S = 1.5f
         const val DAWN_FADE_S = 1.6f
