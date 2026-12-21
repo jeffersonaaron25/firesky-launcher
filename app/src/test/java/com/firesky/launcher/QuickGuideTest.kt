@@ -4,9 +4,11 @@ import android.content.Intent
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -120,6 +122,22 @@ class QuickGuideTest {
         val dismiss = rule.onAllNodesWithText("Dismiss").fetchSemanticsNodes().single().boundsInRoot
         assertTrue("Dismiss $dismiss overlaps $status", dismiss.right + 56f < status.left || dismiss.top > status.bottom + 12f)
         assertTrue(dismiss.bottom < 176f)
+    }
+
+    // TVs draw a design unit as 1.5 or 2 pixels. The remote's body must stay the drawing's own size there.
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w1280dp-h720dp-land-xhdpi")
+    @Test fun theRemoteKeepsItsSizeAtTvDensity() {
+        // Robolectric can draw the painted sky, but not the OpenGL one.
+        state.value = start().apply { liveOk = false }; settle()
+        press(Key.DirectionLeft)
+        expect("Done")
+        val pixels = rule.onRoot().captureToImage().toPixelMap()
+        val k = pixels.width / 1280f
+        fun red(x: Int, y: Int) = pixels[(x * k).toInt(), (y * k).toInt()].red
+        // The foot of the remote, then the lighter page just below it.
+        assertTrue("inside ${red(1052, 590)}", red(1052, 590) < .12f)
+        assertTrue("below ${red(1052, 660)}", red(1052, 660) > .2f)
     }
 
     @Test fun scrollingLeftStopsAtTheFirstTileWithoutOpeningTheGuide() {

@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -140,8 +141,10 @@ private fun RemoteDiagram(modifier: Modifier) {
     Canvas(modifier.size(z.d(204), z.d(490))) {
         scale(size.width / 204f, pivot = Offset.Zero) {
             val radius = CornerRadius(96f)
-            drawRoundRect(Brush.verticalGradient(listOf(Color(0xFF32344A), ink)), cornerRadius = radius)
-            drawRoundRect(Color(0x4DFFFFFF), cornerRadius = radius, style = Stroke(1.5f))
+            // In drawing units. The canvas's own size is in pixels and would be scaled a second time.
+            val body = Size(204f, 490f)
+            drawRoundRect(Brush.verticalGradient(listOf(Color(0xFF32344A), ink), endY = body.height), size = body, cornerRadius = radius)
+            drawRoundRect(Color(0x4DFFFFFF), size = body, cornerRadius = radius, style = Stroke(1.5f))
             val ring = Offset(102f, 126f)
             drawCircle(ink, 84f, ring)
             drawCircle(Color(0xFF42465F), 64f, ring, style = Stroke(30f))
