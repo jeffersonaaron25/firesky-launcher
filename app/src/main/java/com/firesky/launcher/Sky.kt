@@ -239,6 +239,9 @@ object Sky {
 class Flow {
     val col = FloatArray(Sky.N)
     val ridge = Array(4) { FloatArray(POINTS) }
+    /** Changed only when the height arrays are rewritten. Lighting can change independently. */
+    internal var ridgeVersion = 0
+        private set
 
     var shape: Array<FloatArray>? = null
         private set
@@ -261,6 +264,7 @@ class Flow {
         private set
 
     fun snap(m: Float, sun: Sun) {
+        ridgeVersion++
         colour(m, sun, tint)
         val d = Sky.dayAt(m, sun)
         val sh = shape
@@ -295,6 +299,7 @@ class Flow {
     /** Moves the land along, and rests a moment between ranges. */
     fun drift(dt: Float) {
         val a = from ?: return; val b = to ?: return
+        ridgeVersion++
         t += dt / DRIFT_S
         val x = t.coerceIn(0f, 1f); val k = x * x * (3 - 2 * x)
         for (i in 0 until 4) for (j in 0 until POINTS) ridge[i][j] = a[i][j] + (b[i][j] - a[i][j]) * k

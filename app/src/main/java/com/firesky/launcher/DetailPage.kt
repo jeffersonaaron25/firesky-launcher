@@ -85,26 +85,25 @@ class Detail(val card: Card, val info: Details.Info, val acts: List<DetailAct>, 
     }
 }
 
-private fun isPlay(e: KeyEvent) = e.key == Key.MediaPlayPause || e.key == Key.MediaPlay
-private fun isOk(e: KeyEvent) = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
-
-/**
- * Play/Pause opens the selected title's page when available. While details are missing, use
- * that title's OK action. From the dock, carry on with the first unfinished title.
- */
+/** Play always takes the selected title's best link. From the dock, resume the first unfinished one. */
 fun playKey(s: HomeState, act: Actions, e: KeyEvent): Boolean {
     if (!isPlay(e)) return false
     // On the music's card, Play is the music's: it goes on to the app playing it.
-    if (s.current == HomeState.MUSIC_CARD && s.music != null) return false
-    if (e.type != KeyEventType.KeyUp || s.allApps || s.launchPending) return true
+    if (s.current == HomeState.MUSIC_CARD && s.music != null) { s.playDown = null; return false }
+    if (s.allApps || s.launchPending) { s.playDown = null; return true }
     val row = s.rows.getOrNull(1).orEmpty()
     val selected = row.firstOrNull { it.key == s.current }
-    val page = selected?.let(s::detailOf)
     val going = selected?.takeIf { it.kind == Kind.TITLE || it.continuing } ?: row.firstOrNull { it.continuing }
-    when {
-        page != null -> { Passed.opened(page.card.hideId); s.detail = page; Sfx.select() }
-        going != null -> { Sfx.select(); act.open(going) }
-        else -> Sfx.edge()
+    if (e.type == KeyEventType.KeyDown) {
+        if (e.nativeKeyEvent.repeatCount == 0) s.playDown = going
+    } else if (e.type == KeyEventType.KeyUp) {
+        val down = s.playDown
+        s.playDown = null
+        if (going == null) Sfx.edge()
+        else if (down?.key == going.key && down.pkg == going.pkg && down.hideId == going.hideId) {
+            Sfx.select()
+            act.open(going)
+        }
     }
     return true
 }
@@ -122,12 +121,16 @@ fun detailKey(s: HomeState, act: Actions, d: Detail, e: KeyEvent): Boolean {
             Sfx.select()
             when (if (isPlay(e)) DetailAct.PLAY else d.acts[d.index]) {
                 // Keep this page and its selection until the provider accepts the launch.
-                DetailAct.PLAY -> act.open(d.card)
+                DetailAct.PLAY -> {
+                    val chooser = s.finishBy
+                    if (chooser != null) chooser.confirm(s, System.currentTimeMillis(), act::open)
+                    else act.open(d.card)
+                }
                 // The page stays, so Back from the trailer comes back to it.
                 DetailAct.TRAILER -> d.info.trailerLink?.let { act.trailer(d.card, it) }
-                DetailAct.HIDE -> { val next = s.after(d.card); s.detail = null; s.hide(d.card, next) }
+                DetailAct.HIDE -> { val next = s.after(d.card); s.detail = null; s.finishBy = null; s.hide(d.card, next) }
                 DetailAct.LIKED, DetailAct.DISLIKED -> {
-                    val next = s.after(d.card); s.detail = null
+                    val next = s.after(d.card); s.detail = null; s.finishBy = null
                     s.seenIt(d.card, d.acts[d.index] == DetailAct.LIKED, next)
                 }
             }
@@ -143,6 +146,18 @@ fun detailKey(s: HomeState, act: Actions, d: Detail, e: KeyEvent): Boolean {
 @Composable
 fun DetailLayer(s: HomeState, act: Actions) {
     val d = s.detail
+    // Details can arrive while the viewer is reading. A new Trailer mustn't move OK onto a different action.
+    if (d != null) {
+        val info = s.detailKey(d.card)?.let(s.details::get)
+        if (info != null && info !== d.info) SideEffect {
+            val page = s.detail
+            if (page != null && page.card == d.card) {
+                val actions = Detail.acts(page.card, info, s.app(YOUTUBE) != null)
+                val selected = actions.indexOf(page.acts[page.index]).coerceAtLeast(0)
+                s.detail = Detail(page.card, info, actions, selected)
+            }
+        }
+    }
     // The page that's closing keeps its words while it fades.
     var last by remember { mutableStateOf(d) }
     SideEffect { if (d != null) last = d }
@@ -164,17 +179,25 @@ private const val W = 1280f
 private const val H = 720f
 private val WARM = Color(0xFFFFC27A)
 
-/** Text that wraps, for the description. */
+/** Keep the title's proportions, whether on a full page or beside a preview. */
 @Composable
-private fun Lines(text: String, size: Float, weight: Int, alpha: Float, lines: Int, height: Float, modifier: Modifier = Modifier) {
+internal fun TitleLogo(logo: ImageBitmap, title: String, maxWidth: Float, maxHeight: Float) {
+    val z = LocalDz.current
+    val aspect = logo.width.toFloat() / logo.height.coerceAtLeast(1)
+    val w = minOf(maxWidth, maxHeight * aspect)
+    Image(logo, title, Modifier.size(z.d(w), z.d(w / aspect)), contentScale = ContentScale.Fit, alignment = Alignment.CenterStart)
+}
+
+@Composable
+internal fun Synopsis(text: String, height: Float = 1.38f) {
     val z = LocalDz.current
     BasicText(
-        text, modifier,
+        text,
         style = TextStyle(
-            color = Color.White.copy(alpha = alpha), fontSize = z.sp(size), fontFamily = Outfit,
-            fontWeight = FontWeight(weight), lineHeight = z.sp(size * height),
+            color = Color.White.copy(alpha = .9f), fontSize = z.sp(22f), fontFamily = Outfit,
+            fontWeight = FontWeight.Normal, lineHeight = z.sp(22f * height),
         ),
-        maxLines = lines, overflow = TextOverflow.Ellipsis,
+        maxLines = 3, overflow = TextOverflow.Ellipsis,
     )
 }
 
@@ -351,11 +374,7 @@ fun DetailPage(
                 // The title's own lettering once it's read, faded in over the name set in type.
                 Crossfade(logo, animationSpec = tween(320), label = "logo") { l ->
                     if (l == null) T(i.title, 74f, 600, spacing = -.025f)
-                    else {
-                        val aspect = l.width.toFloat() / l.height.coerceAtLeast(1)
-                        val w = minOf(LOGO_W, LOGO_H * aspect)
-                        Image(l, i.title, Modifier.size(z.d(w), z.d(w / aspect)), contentScale = ContentScale.Fit, alignment = Alignment.CenterStart)
-                    }
+                    else TitleLogo(l, i.title, LOGO_W, LOGO_H)
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(z.d(14))) {
@@ -364,15 +383,16 @@ fun DetailPage(
                         T(i.rated, 19f, 500, .86f)
                     }
                 }
-                T(Details.facts(i), 26f, 400, .82f)
+                val facts = Details.facts(i).ifEmpty { if (c.continuing) "" else c.meta }
+                if (facts.isNotEmpty()) T(facts, 26f, 400, .82f)
             }
             Column(Modifier.width(z.d(700)).graphicsLayer { alpha = rise; translationY = z.px(14f) * (1 - rise) }) {
                 if (i.overview.isNotEmpty()) {
                     Spacer(Modifier.height(z.d(26)))
-                    Lines(i.overview, 22f, 400, .9f, 3, 1.38f)
+                    Synopsis(i.overview)
                 }
                 // Partway through a show, the card already knows where you are and when this episode ends.
-                val going = c.meta.takeIf { c.kind == Kind.RESUME && it.isNotEmpty() }
+                val going = c.meta.takeIf { c.continuing && it.isNotEmpty() }
                     ?.let { m -> listOf(m, c.sub.substringBefore(" · ")).filter { it.isNotEmpty() }.joinToString(" · ") }
                 (going ?: Details.tonight(i, System.currentTimeMillis()))?.let {
                     Spacer(Modifier.height(z.d(16)))

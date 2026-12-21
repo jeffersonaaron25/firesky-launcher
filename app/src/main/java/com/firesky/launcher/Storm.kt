@@ -77,10 +77,12 @@ class CloudDrift(private val loop: Float = LOOP) {
     val at get() = exact.toFloat()
 
     /** A frame is being drawn at [nowMs] with the wind at [wind]. Returns where the clouds are for it. */
-    fun step(nowMs: Long, wind: Float): Float {
-        val gap = nowMs - last
+    fun step(nowMs: Long, wind: Float, movingMs: Long = -1): Float {
+        // Home knows exactly how long it has been moving. A single late picture can
+        // exceed RUN_MS even while moving, and the first picture after a pause advances by zero.
+        val gap = if (movingMs >= 0) movingMs else nowMs - last
         last = nowMs
-        if (gap in 1 until RUN_MS) {
+        if (gap > 0 && (movingMs >= 0 || gap < RUN_MS)) {
             exact += gap / 1000.0 * wind
             if (exact >= loop) exact -= loop else if (exact < 0) exact += loop
         }

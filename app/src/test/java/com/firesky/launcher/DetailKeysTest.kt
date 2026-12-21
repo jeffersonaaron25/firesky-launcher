@@ -48,7 +48,7 @@ class DetailKeysTest {
         override fun trailer(c: Card, link: String) {
             s.tryLaunch(c, trailer = true) { trailers += link; true }
         }
-        override suspend fun logo(path: String) = if (path == "/l1.png") android.graphics.Bitmap.createBitmap(500, 100, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap() else null
+        override suspend fun logo(path: String, cachedOnly: Boolean) = if (path == "/l1.png") android.graphics.Bitmap.createBitmap(500, 100, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap() else null
     }
 
     private fun app(pkg: String, label: String) = AppEntry(pkg, label, Intent(), null, null, Color(0xFF808080))
@@ -88,10 +88,10 @@ class DetailKeysTest {
         assertTrue("$label isn't on the bottom bar: $action", action.top > screen.height * .75f && action.bottom < screen.height)
     }
 
-    @Test fun playOnATitleOpensItsPage() {
+    @Test fun okOnATitleOpensItsPage() {
         toTitle(1)
         assertEquals("t-title:t1", s.current)
-        press(Key.MediaPlayPause); settle()
+        press(Key.DirectionCenter); settle()
         assertEquals("Show 1", s.detail!!.info.title)
         assertEquals(listOf(DetailAct.PLAY, DetailAct.TRAILER, DetailAct.LIKED, DetailAct.DISLIKED, DetailAct.HIDE), s.detail!!.acts)
         assertTrue(opened.isEmpty())
@@ -110,7 +110,7 @@ class DetailKeysTest {
         s.details = listOf(info(1, "abc123", "/l1.png"), info(2, null, "/dark.png")).associateBy { it.key }
         settle()
         toTitle(1)
-        press(Key.MediaPlayPause); settle(1200)
+        press(Key.DirectionCenter); settle(1200)
         // The lettering, where the name was: as tall as the name in type. The card's picture is the other.
         val logo = rule.onAllNodesWithContentDescription("Show 1").fetchSemanticsNodes().map { it.boundsInRoot }.single { it.top < 400f }
         assertEquals(116f, logo.height, 1f)
@@ -121,17 +121,17 @@ class DetailKeysTest {
         press(Key.Back); settle()
         // Lettering that can't be read keeps the name.
         press(Key.DirectionRight)
-        press(Key.MediaPlayPause); settle(1200)
+        press(Key.DirectionCenter); settle(1200)
         assertTrue(rule.onAllNodesWithContentDescription("Show 2").fetchSemanticsNodes().none { it.boundsInRoot.top < 400f })
         assertEquals(2, named("Show 2"))
     }
 
     @Test fun backClosesThePageAndLeavesYouOnTheCard() {
         toTitle(1)
-        press(Key.MediaPlayPause); settle()
+        press(Key.DirectionCenter); settle()
         press(Key.Back); settle()
         assertNull(s.detail)
-        press(Key.DirectionCenter)
+        press(Key.MediaPlayPause)
         assertEquals(listOf("t-title:t1"), opened)
     }
 
@@ -154,7 +154,7 @@ class DetailKeysTest {
         settle()
         assertEquals("t-w-ep", s.focusAt)
         rule.onAllNodesWithText("Resume on Netflix").assertCountEquals(1)
-        press(Key.MediaPlayPause); settle()
+        press(Key.DirectionCenter); settle()
         assertEquals("Show 2", s.detail?.info?.title)
         expectPageAction("Resume on Netflix")
         s.watching = listOf(episode(link, 1L, page))
@@ -165,7 +165,7 @@ class DetailKeysTest {
         expectPageAction("Open Netflix")
         press(Key.Back); settle()
         assertEquals("t-w-ep", s.focusAt)
-        press(Key.DirectionCenter)
+        press(Key.MediaPlayPause)
         assertEquals(listOf("t-w-ep"), opened)
     }
 
@@ -174,7 +174,7 @@ class DetailKeysTest {
         s.titles = listOf(Tmdb.Item(1, false, "Show 1", true, "com.netflix.ninja", "/b1.jpg", 99.0, null))
         settle()
         toTitle(1)
-        press(Key.MediaPlayPause); settle()
+        press(Key.DirectionCenter); settle()
         expectPageAction("Open Netflix")
     }
 
@@ -185,11 +185,24 @@ class DetailKeysTest {
             "https://www.netflix.com/deeplink?episode=4", now + 10_000L, "https://www.netflix.com/title/2",
             600_000, 1_800_000, now))
         settle()
-        press(Key.MediaPlayPause); settle()
+        press(Key.DirectionCenter); settle()
         expectPageAction("Resume on Netflix")
         settle(11_000)
         expectPageAction("View on Netflix")
         assertEquals("t-w-ep", s.detail?.card?.key)
+    }
+
+    @Test fun movingWhilePlayIsDownCannotLaunchTheNextTitle() {
+        toTitle(1)
+        rule.onRoot().performKeyInput {
+            keyDown(Key.MediaPlayPause)
+            pressKey(Key.DirectionRight)
+            keyUp(Key.MediaPlayPause)
+        }
+        settle()
+        assertTrue(opened.isEmpty())
+        press(Key.MediaPlayPause)
+        assertEquals(listOf("t-title:t2"), opened)
     }
 
     @Test fun playBeforeDetailsArriveOpensTheHighlightedTitle() {
@@ -212,7 +225,7 @@ class DetailKeysTest {
 
     @Test fun aFailedLaunchLeavesThePageAndButtonReadyForRetry() {
         toTitle(1)
-        press(Key.MediaPlayPause); settle()
+        press(Key.DirectionCenter); settle()
         press(Key.DirectionRight)
         val page = s.detail!!
         canLaunch = false
@@ -230,7 +243,7 @@ class DetailKeysTest {
 
     @Test fun playWhileATrailerOpensDoesntAlsoLaunchTheShow() {
         toTitle(1)
-        press(Key.MediaPlayPause); settle()
+        press(Key.DirectionCenter); settle()
         press(Key.DirectionRight)
         press(Key.DirectionCenter)
         press(Key.MediaPlayPause)
@@ -239,16 +252,16 @@ class DetailKeysTest {
         assertEquals(1, s.detail?.index)
     }
 
-    @Test fun okOnACardStillGoesStraightIn() {
+    @Test fun playOnACardGoesStraightInEvenWithDetails() {
         toTitle(1)
-        press(Key.DirectionCenter)
+        press(Key.MediaPlayPause)
         assertNull(s.detail)
         assertEquals(listOf("t-title:t1"), opened)
     }
 
     @Test fun okOnThePagePlaysAndThePageCloses() {
         toTitle(1)
-        press(Key.MediaPlayPause); settle()
+        press(Key.DirectionCenter); settle()
         press(Key.DirectionCenter)
         assertEquals(listOf("t-title:t1"), opened)
         assertNull(s.detail)
@@ -256,7 +269,7 @@ class DetailKeysTest {
 
     @Test fun playOnThePagePlaysWhicheverButtonIsPicked() {
         toTitle(1)
-        press(Key.MediaPlayPause); settle()
+        press(Key.DirectionCenter); settle()
         press(Key.DirectionRight)
         press(Key.MediaPlayPause)
         assertEquals(listOf("t-title:t1"), opened)
@@ -265,7 +278,7 @@ class DetailKeysTest {
 
     @Test fun theTrailerOpensAndThePageStaysForWhenYouComeBack() {
         toTitle(1)
-        press(Key.MediaPlayPause); settle()
+        press(Key.DirectionCenter); settle()
         press(Key.DirectionRight)
         assertEquals(1, s.detail!!.index)
         press(Key.DirectionCenter)
@@ -276,7 +289,7 @@ class DetailKeysTest {
 
     @Test fun theButtonsStopAtTheirEnds() {
         toTitle(1)
-        press(Key.MediaPlayPause); settle()
+        press(Key.DirectionCenter); settle()
         press(Key.DirectionLeft)
         assertEquals(0, s.detail!!.index)
         repeat(7) { press(Key.DirectionRight) }
@@ -287,7 +300,7 @@ class DetailKeysTest {
 
     @Test fun aTitleWithNoTrailerHasNoTrailerButton() {
         toTitle(2)
-        press(Key.MediaPlayPause); settle()
+        press(Key.DirectionCenter); settle()
         assertEquals(listOf(DetailAct.PLAY, DetailAct.LIKED, DetailAct.DISLIKED, DetailAct.HIDE), s.detail!!.acts)
         rule.onAllNodesWithText("Trailer").assertCountEquals(0)
     }
@@ -296,13 +309,13 @@ class DetailKeysTest {
         s.apps = s.apps.filter { it.pkg != YOUTUBE }
         settle()
         toTitle(1)
-        press(Key.MediaPlayPause); settle()
+        press(Key.DirectionCenter); settle()
         assertEquals(listOf(DetailAct.PLAY, DetailAct.LIKED, DetailAct.DISLIKED, DetailAct.HIDE), s.detail!!.acts)
     }
 
     @Test fun hidingFromThePageTakesTheCardAway() {
         toTitle(1)
-        press(Key.MediaPlayPause); settle()
+        press(Key.DirectionCenter); settle()
         repeat(2) { press(Key.DirectionRight) }
         press(Key.DirectionCenter); settle()
         assertNull(s.detail)
@@ -310,25 +323,56 @@ class DetailKeysTest {
         assertTrue(opened.isEmpty())
     }
 
-    @Test fun theOptionsMenuOffersDetailsLast() {
+    @Test fun theOptionsMenuKeepsOnlyTheExtraActions() {
         toTitle(1)
         press(Key.Menu); settle()
-        assertEquals(listOf(MenuAct.FINISH_BY, MenuAct.NOT_TONIGHT, MenuAct.NOT_INTERESTED, MenuAct.LIKED, MenuAct.DISLIKED, MenuAct.DETAILS), s.menu!!.items)
-        // Up from the top goes round to the last, Details.
-        press(Key.DirectionUp)
-        press(Key.DirectionCenter); settle()
-        assertEquals("Show 1", s.detail?.info?.title)
+        assertEquals(listOf(MenuAct.FINISH_BY, MenuAct.NOT_TONIGHT, MenuAct.NOT_INTERESTED, MenuAct.LIKED, MenuAct.DISLIKED), s.menu!!.items)
+        press(Key.Back)
+        assertEquals("t-title:t1", s.current)
         assertTrue(opened.isEmpty())
+    }
+
+    @Test fun homeShowsRemoteSymbolsWithSpokenNamesAndHidesThemOnThePage() {
+        toTitle(1); settle()
+        listOf("OK", "Info", "View on Netflix", "Options").forEach {
+            rule.onAllNodesWithText(it).assertCountEquals(1)
+        }
+        val icons = listOf("Play/Pause", "Menu")
+        icons.forEach {
+            rule.onAllNodesWithText(it).assertCountEquals(0)
+            rule.onAllNodesWithContentDescription(it).assertCountEquals(1)
+        }
+        press(Key.Enter); settle()
+        icons.forEach { rule.onAllNodesWithContentDescription(it).assertCountEquals(0) }
+        rule.onAllNodesWithText("Info").assertCountEquals(0)
+        rule.onAllNodesWithText("Options").assertCountEquals(0)
+        assertTrue(opened.isEmpty())
+    }
+
+    @Test fun okBeforeDetailsArriveNeverLaunchesAndTheSelectionSurvivesATrailerArriving() {
+        toTitle(3)
+        press(Key.DirectionCenter); settle()
+        assertTrue(opened.isEmpty())
+        assertEquals("Show 3", s.detail?.info?.title)
+        expectPageAction("View on Netflix")
+        press(Key.DirectionRight)
+        s.details = s.details + ("title:t3" to info(3, "third"))
+        settle()
+        rule.onAllNodesWithText("What Show 3 is about.").assertCountEquals(1)
+        val page = s.detail!!
+        assertEquals(DetailAct.LIKED, page.acts[page.index])
+        press(Key.MediaPlayPause)
+        assertEquals(listOf("t-title:t3"), opened)
     }
 
     @Test fun homeClosesThePage() {
         toTitle(1)
-        press(Key.MediaPlayPause); settle()
+        press(Key.DirectionCenter); settle()
         s.home()
         assertNull(s.detail)
     }
 
-    @Test fun aShowYoureWatchingHasAPageButAFilmDoesnt() {
+    @Test fun onlyAnIdentifiedSeriesHasAShowMetadataKey() {
         val card = Card("w-1", Kind.RESUME, "com.netflix.ninja", "Continue", "Show 2", "S1 E2", Color.Red)
         assertNull(s.detailKey(card))
         assertEquals("title:t1", s.detailKey(Card("t-title:t1", Kind.TITLE, "com.netflix.ninja", "New", "Show 1", "", Color.Red)))

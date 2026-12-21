@@ -18,7 +18,7 @@ import java.util.Locale
 /**
  * New and popular films and shows on your services, with their art. TMDB supplies the titles and
  * pictures, and which service has them. Wikidata supplies each service's own ID where it knows one,
- * which is what lets OK land on the show rather than just open the app. Checked once a day.
+ * which lets Play/Pause go straight to the show. Checked once a day.
  */
 object Tmdb {
     private const val TAG = "FireSkyTitles"
@@ -153,6 +153,9 @@ object Tmdb {
 
     private fun cacheFile(ctx: Context) = File(ctx.filesDir, "titles.json")
     private fun artDir(ctx: Context) = File(ctx.filesDir, "art").apply { mkdirs() }
+
+    /** A preview may use a completed download, never a partial file or a network request. */
+    fun cachedArt(ctx: Context, name: String) = File(artDir(ctx), name).takeIf { it.isFile }
 
     private fun toJson(items: List<Item>) = JSONArray().apply {
         items.forEach {

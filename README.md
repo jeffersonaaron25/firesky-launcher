@@ -43,9 +43,10 @@ No ads, no sponsored rows, no account. It learns your habits on the TV and keeps
 - **The real sky** for your location, computed on the TV: stars, moon and planets, space station passes, meteor showers, the northern lights, and live clouds.
 - **A place under it:** mountains, a lake or coast, a city on its river whose windows light up after dark, plains or a forest by a lake, islands, or a sea of sand dunes; or shuffle them, each app a new one every morning. Each app gets its own version of the place, and water reflects the real sky. Or choose **space**: no ground at all, just the real stars, the Milky Way, constellations and galaxies, in the app's colour.
 - **Continue watching** from Netflix, Kodi or any app that reports playback. When the app shares the duration, you can see how much is left and when you'd finish.
-- **See where OK takes you.** On Home and the title page, **Resume on** uses a link for a title in progress or a Kodi bookmark. **Play on** starts a Kodi film you haven’t begun, **View on** opens the title and **Open** starts the app. The app decides whether playback starts straight away. If the app fails to open, you can retry from the same spot.
+- **OK for info, Play/Pause to watch.** On Home and in Finish by, OK shows what FireSky knows about a title, even while details load. Play/Pause takes you straight to the service. **Resume on** uses a link for a title in progress or a Kodi bookmark. **Play on** starts a Kodi film you haven’t begun, **View on** opens the title and **Open** starts the app. The app decides whether playback starts straight away. If the app fails to open, you can retry from the same spot.
+- **Learn how to use FireSky.** At the first tile, press **Left** when the invitation appears to see a one-screen remote guide. Press **Back** on the invitation to dismiss it, or **OK** on **Done** in the guide. Either choice hides the invitation permanently on this TV. You can always reopen the guide in **FireSky settings**.
 - **One featured suggestion.** Your unfinished titles and new episodes stay in view. When there's more to browse, press **Right** on the suggestion to see the rest, then **Back** to return to the short row. Highlight a film to see when it would end, or a show for the typical episode length, when known.
-- **Finish by…** Hold **OK** on a film or show and choose when you'd like to finish. FireSky suggests one title at a time and previews the sky at the end. The clock still shows the time now.
+- **Finish by…** Hold **OK** on a film or show and choose when you'd like to finish. FireSky shows one match with its estimated end time, up to two genres, a short synopsis and a thumbnail when available. The sky previews the end of the title. The clock still shows the time now.
 - **Not tonight.** Set a suggestion aside until 4 a.m. local time without teaching FireSky you disliked it. Press **Back** while the message is up to undo.
 - **Usually now** shows the app you tend to open at this hour when there's nothing to resume. FireSky learns this on the TV.
 - **New on your apps:** new and trending films and shows on the services you have installed, plus new episodes and seasons of what you watch. Optional; needs a free TMDB key.
@@ -62,13 +63,13 @@ No ads, no sponsored rows, no account. It learns your habits on the TV and keeps
 
 ## Screenshots
 
-![Finish by with a film ending at 9:50 PM, ten minutes before the selected time](docs/screenshots/finish-by.jpg)
+![Finish by showing a film, its genres, synopsis, thumbnail and estimated end time](docs/screenshots/finish-by.jpg)
 
-*Finish by in a Compose test with a sample film and FireSky's painted night sky.*
+*Finish by in a Compose test with a sample film, title art and FireSky’s painted night sky. [See an episode in progress](docs/screenshots/finish-by-episode.jpg).*
 
-![Continue watching with an OK hint to resume on Orchard, a single suggestion and More on the right](docs/screenshots/tonight.jpg)
+![Continue watching with shortcuts for Info, Resume on Orchard and Options](docs/screenshots/tonight.jpg)
 
-*Home and the [idle clock](docs/screenshots/idle-clock.jpg) in a Compose test with sample apps, titles and artwork, using FireSky's painted backdrop. The TV captures below show the earlier dock and longer row.*
+*Home, the [remote guide](docs/screenshots/remote-guide.jpg) and the [idle clock](docs/screenshots/idle-clock.jpg) in a Compose test with sample apps, titles and artwork, using FireSky's painted backdrop. The TV captures below show the earlier dock and longer row.*
 
 | | |
 |---|---|
@@ -186,13 +187,14 @@ The page your phone opens from the QR code walks through this too.
 
 | Button | Action |
 |---|---|
-| **OK** | Open the selected app or title |
+| **OK** | See info for a film or show. On the info page, choose the highlighted action. On an app tile or an unnamed resume card, open the app |
+| **Left / Back** when the guide invitation appears | Open the guide or dismiss the invitation. Inside the guide, **Back** closes it without marking it done |
 | **Right** on the featured suggestion when **More** appears | Reveal the rest of the row and select the next suggestion |
-| **Left / Right** in Finish by | Change the finish time in 15-minute steps |
-| **Down** in Finish by | See another match when there's more than one |
-| **OK / Back** in Finish by | Do what the button says, or return to the tile you came from |
-| **Hold OK** or **Menu (☰)** | Options for the selected tile: move or hide it, or hide a card or see its details. On a suggestion: not interested, or seen it and whether you liked it. On the Settings tile: FireSky settings, or Amazon's home screen |
-| **Play/Pause** | Open the highlighted title’s page when available. Without a page, use the same action as OK on that title. From the dock, continue the first unfinished title in the row. On the music card, control the music |
+| **Left / Right** in Finish by | Change the finish time in 15-minute steps. Keep the same title if it still fits |
+| **Up / Down** in Finish by | See the previous or next match. The counter shows your place when several titles fit. Moving past either end wraps around |
+| **OK / Back** in Finish by | See info for the match or try a later time if offered. **Back** goes from info to the same time and match, then back to Home |
+| **Hold OK** or **Menu (☰)** | See options for a tile, including **Finish by…** on a title and **Not tonight** on a suggestion. On Settings, choose FireSky settings or Amazon home |
+| **Play/Pause** | Play or resume the highlighted title from Home, Finish by or info. Some services open the title page or app instead. From the dock, continue the first unfinished title in the row. On the music card, control the music |
 | **Up** to the temperature in the corner, then **OK** | Weather |
 | **Home** | Return to FireSky, on the tile you left from. Press again for the first card |
 | **Hold ≡** in another app | The time, the weather and your apps over what's playing |
@@ -200,7 +202,7 @@ The page your phone opens from the QR code walks through this too.
 
 When you return from a show, FireSky keeps it selected as your progress updates. If a suggestion becomes a Continue card, FireSky follows it when it can match the show and service. Once you move the selection, it stays with your choice.
 
-**How Finish by chooses.** FireSky looks on the TV for titles with a known running time. It tries what you're partway through first, then new episodes and suggestions. A new episode needs its own length. A typical episode length or a progress report that only names an app isn't enough. Named titles with progress and duration work without a TMDB key. Films and new episodes from TMDB use details FireSky already has.
+**How Finish by chooses.** FireSky looks on the TV for titles with a known running time. It tries what you're partway through first, then new episodes and suggestions. A new episode needs its own length. A typical episode length or a progress report that only names an app isn't enough. Named titles with progress and duration work without a TMDB key. Films and new episodes from TMDB use details FireSky already has. The preview uses cached artwork and shows the name in plain text when readable title art is missing. An episode may use the series synopsis and picture, while its finish time comes from the episode itself.
 
 The estimate leaves three minutes to get started. Ads, pauses and time spent in an app can change when you finish. If nothing fits, **OK** can try a later time. You'll see the new choice before anything opens. **Back** leaves the time choice behind.
 

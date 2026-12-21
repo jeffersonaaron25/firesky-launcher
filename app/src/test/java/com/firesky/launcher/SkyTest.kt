@@ -11,6 +11,22 @@ import kotlin.math.max
 class SkyTest {
     private val sun = Sun(6 * 60 + 59, 17 * 60 + 7)
 
+    @Test fun lightingDoesNotInvalidateUploadedRidgesButChangingShapeAndDriftingDo() {
+        val f = Flow()
+        f.snap(500f, sun)
+        val version = f.ridgeVersion
+        f.colour(501f, sun, null)
+        f.drift(.03f)
+        assertEquals(version, f.ridgeVersion)
+        f.target(Sky.shape("Orchard"), null)
+        f.snap(501f, sun)
+        val selected = f.ridgeVersion
+        assertNotEquals(version, selected)
+        f.startDrift()
+        f.drift(.03f)
+        assertNotEquals(selected, f.ridgeVersion)
+    }
+
     /** Reference values printed by the approved mock's own JavaScript. */
     @Test fun ridgesMatchTheApprovedPaintings() {
         fun check(k: String, a: Double, b: Double, c: Double) {

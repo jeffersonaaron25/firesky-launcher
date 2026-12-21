@@ -1,0 +1,184 @@
+package com.firesky.launcher
+
+import android.content.Intent
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** Drive the chooser, including its actual text layout and thumbnail, with the remote. */
+@OptIn(ExperimentalTestApi::class)
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [28], qualifiers = "w1280dp-h720dp-land")
+class FinishByPreviewTest {
+    @get:Rule val rule = createComposeRule()
+    private val s = HomeState().apply {
+        liveOk = false
+        loading = false
+        apps = listOf(AppEntry("service", "Orchard", Intent(), null, null, Color.Gray))
+    }
+    private val logos = mutableListOf<String>()
+    private val act = object : Actions {
+        override fun open(c: Card) = error("Unexpected launch")
+        override fun amazonHome() {}
+        override suspend fun art(c: Card) = error("The preview must use the card thumbnail")
+        override suspend fun logo(path: String, cachedOnly: Boolean) = picture(android.graphics.Color.WHITE).also {
+            assertTrue("Browsing must not download lettering", cachedOnly)
+            logos += path
+        }
+    }
+
+    private fun picture(color: Int) = Bitmap.createBitmap(64, 36, Bitmap.Config.ARGB_8888).apply {
+        eraseColor(color)
+    }.asImageBitmap()
+
+    private fun info(key: String, title: String, plot: String, logo: String? = null) =
+        Details.Info(key, title, plot, "2026", "PG", "", listOf("Drama", "Mystery", "Comedy"),
+            8.5, 420, listOf("Actor Name"), "Directed by Someone", null, minutes = 20, logo = logo)
+
+    private fun film(id: Int, title: String, plot: String, logo: String? = null) {
+        val item = Tmdb.Item(id, true, title, true, "service", "/$id.jpg", 100.0 - id, "link")
+        s.titles += item
+        s.details += item.key to info(item.key, title, plot, logo)
+        s.thumbs["t-${item.key}"] = picture(if (id == 1) android.graphics.Color.GREEN else android.graphics.Color.RED)
+    }
+
+    private fun press(key: Key) {
+        rule.onRoot().performKeyInput { pressKey(key) }
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(70)
+    }
+
+    private fun show() {
+        rule.mainClock.autoAdvance = false
+        rule.setContent { Home(s, act) }
+        rule.mainClock.advanceTimeBy(700)
+        press(Key.Menu)
+        press(Key.DirectionCenter)
+    }
+
+    private fun text(value: String) = rule.onAllNodesWithText(value, substring = true)
+    private fun thumbnail() = rule.onRoot().captureToImage().toPixelMap()[1000, 270]
+
+    @Test fun oneCompactPreviewTracksTheChosenFilmAndClearsOnNoMatch() {
+        film(1, "First", "Two sisters return to a lost island.")
+        film(2, "Second", "A diver discovers a map.")
+        show()
+        text("Drama").assertCountEquals(1)
+        text("Mystery").assertCountEquals(1)
+        text("Comedy").assertCountEquals(0)
+        text("Two sisters").assertCountEquals(1)
+        text("Actor Name").assertCountEquals(0)
+        text("Directed by").assertCountEquals(0)
+        assertTrue(thumbnail().green > .9f)
+        press(Key.DirectionDown)
+        text("Two sisters").assertCountEquals(0)
+        text("A diver").assertCountEquals(1)
+        assertTrue(thumbnail().red > .9f)
+        press(Key.DirectionUp)
+        text("Two sisters").assertCountEquals(1)
+        text("A diver").assertCountEquals(0)
+        assertTrue(thumbnail().green > .9f)
+        s.finishBy = FinishBy(emptyList(), System.currentTimeMillis())
+        rule.mainClock.advanceTimeBy(200)
+        text("No known running times").assertCountEquals(1)
+        text("Two sisters").assertCountEquals(0)
+        text("↑").assertCountEquals(0)
+        text("Drama").assertCountEquals(0)
+        assertTrue(thumbnail().green < .9f)
+    }
+
+    @Test fun oneMatchHasNoBrowseHintAndCannotMove() {
+        film(1, "First", "Only this title fits.")
+        show()
+        text("↑").assertCountEquals(0)
+        text("1 of 1").assertCountEquals(0)
+        press(Key.DirectionUp)
+        press(Key.DirectionDown)
+        text("Only this title fits.").assertCountEquals(1)
+    }
+
+    @Test fun longCopyAndTwoLineTitlesStayClearOfTheRemoteAndTimes() {
+        val name = "The Unusually Long Story of a Lighthouse Keeper and the Last Boat Home"
+        film(1, name, "A lighthouse keeper waits for the last boat home. ".repeat(14))
+        film(2, "Second", "")
+        show()
+        fun bounds(value: String) = text(value).fetchSemanticsNodes().single().boundsInRoot
+        val story = bounds("A lighthouse keeper")
+        assertTrue(story.height in 50f..90f)
+        assertTrue(bounds("The Unusually").right < 800f)
+        assertTrue(bounds("Ends around").bottom <= story.top)
+        val icon = rule.onAllNodesWithContentDescription("Play/Pause").fetchSemanticsNodes().single().boundsInRoot
+        val service = bounds("View on Orchard")
+        assertTrue(story.bottom < icon.top)
+        assertTrue(icon.right < service.left && icon.center.y in service.top..service.bottom)
+        val position = bounds("1 of 2")
+        assertTrue(service.right < position.left && position.bottom < bounds("to spare").top)
+    }
+
+    @Test fun onlyTheSettledTitleGetsLetteringAndItNeverLeaksIntoTheNextChoice() {
+        film(1, "First", "First story.", "/first")
+        film(2, "Second", "Second story.", "/second")
+        show()
+        press(Key.DirectionDown)
+        assertTrue(logos.isEmpty())
+        rule.mainClock.advanceTimeBy(600)
+        assertEquals(listOf("/second"), logos)
+        rule.onAllNodesWithContentDescription("Second").assertCountEquals(1)
+        press(Key.DirectionDown)
+        assertEquals("First", s.finishBy?.selected?.card?.title)
+        text("First story").assertCountEquals(1)
+        rule.onAllNodesWithText("First").assertCountEquals(1)
+        rule.onAllNodesWithContentDescription("Second").assertCountEquals(0)
+    }
+
+    @Test fun aNewEpisodeCanUseTheShowsArtAndSynopsisWithoutChangingItsRuntime() {
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        s.watching = listOf(Watching.Item("service", "abc", "Harbour", 2, 4, null, "resume",
+            Long.MAX_VALUE, "page", 60_000, 600_000, System.currentTimeMillis()))
+        s.shows = mapOf("Harbour" to Shows.Info(42, emptyMap(), null, Shows.Ep(2, 5, today, 27)))
+        s.thumbs["t-w-abc"] = picture(android.graphics.Color.GREEN)
+        s.details = mapOf("title:t42" to info("title:t42", "Harbour", "A town by the sea."))
+        show()
+        text("S2 E4").assertCountEquals(1)
+        text("A town").assertCountEquals(1)
+        press(Key.DirectionDown)
+        text("S2 E5").assertCountEquals(1)
+        text("27 min  ·  Ends around").assertCountEquals(1)
+        text("A town").assertCountEquals(1)
+        assertTrue(thumbnail().green > .9f)
+    }
+
+    @Test fun missingSeriesInfoKeepsTheEpisodeAndItsTimeWithoutBorrowingOtherTitles() {
+        film(1, "Harbour", "A different movie with the same name.", "/movie")
+        s.watching = listOf(Watching.Item("service", "abc", "Harbour", 1, 2, null, "resume",
+            Long.MAX_VALUE, "page", 60_000, 600_000, System.currentTimeMillis()))
+        show()
+        rule.mainClock.advanceTimeBy(500)
+        text("S1 E2").assertCountEquals(1)
+        text("9 min left").assertCountEquals(1)
+        text("A different movie").assertCountEquals(0)
+        text("Drama").assertCountEquals(0)
+        assertTrue(thumbnail().green < .9f)
+        assertTrue(logos.isEmpty())
+    }
+}

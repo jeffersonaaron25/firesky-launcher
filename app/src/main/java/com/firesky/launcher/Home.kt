@@ -112,6 +112,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
@@ -161,7 +162,7 @@ interface Actions {
     /** The full-size picture for a title's page. Null leaves the card's own smaller one. */
     suspend fun art(c: Card): ImageBitmap? = null
     /** A title's own lettering, from its TMDB [path]. Null keeps the name in type. */
-    suspend fun logo(path: String): ImageBitmap? = null
+    suspend fun logo(path: String, cachedOnly: Boolean = false): ImageBitmap? = null
 }
 
 /** Everything is laid out in the mock's 1280x720 design units and scaled to the screen. */
@@ -206,11 +207,15 @@ fun Home(s: HomeState, act: Actions) {
         val density = LocalDensity.current
         val w = constraints.maxWidth
         val z = remember(w, density) { Dz(maxWidth.value / 1280f, density, w) }
-        CompositionLocalProvider(LocalDz provides z) { Screen(s, act) }
+        CompositionLocalProvider(LocalDz provides z) {
+            Box(if (s.quickGuide) Modifier.clearAndSetSemantics {} else Modifier) { Screen(s, act) }
+            if (s.quickGuide) QuickGuide(fromHome = !s.settings, glance = s.homeReady && Prefs.glance)
+        }
     }
 }
 
-private fun isOk(e: KeyEvent) = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+internal fun isOk(e: KeyEvent) = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+internal fun isPlay(e: KeyEvent) = e.key == Key.MediaPlayPause || e.key == Key.MediaPlay
 private const val LEAVE_IDLE_WAIT_MS = 200
 private val MEDIA = setOf(Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause, Key.MediaStop, Key.MediaNext, Key.MediaPrevious, Key.MediaFastForward, Key.MediaRewind)
 private fun isMedia(e: KeyEvent) = e.key in MEDIA
@@ -259,12 +264,20 @@ private fun handleKey(s: HomeState, act: Actions, e: KeyEvent, fm: FocusManager)
     if (isOk(e) && s.launchPending) return true
     // Once the viewer is navigating again a late report mustn't pull them back.
     if (!up && !isMedia(e)) s.stopFollowing()
+    if (s.quickGuide) {
+        if (up) when {
+            isOk(e) -> { s.dismissGuide(); Sfx.select() }
+            e.key == Key.Back -> { s.quickGuide = false; Sfx.back() }
+        }
+        return true
+    }
     // The QR pages close with Back (or OK); under them, FireSky's settings have keys of their own.
     if (s.phoneUrl != null || s.guide) {
         if (up && (e.key == Key.Back || e.key == Key.Menu || isOk(e))) { if (s.phoneUrl != null) act.phone(false); s.guide = false; Sfx.back() }
         return true
     }
     if (s.settings) return settingsKey(s, act, e)
+    s.detail?.let { return detailKey(s, act, it, e) }
     s.finishBy?.let { f ->
         val now = System.currentTimeMillis()
         when {
@@ -273,21 +286,20 @@ private fun handleKey(s: HomeState, act: Actions, e: KeyEvent, fm: FocusManager)
                 val i = f.index + if (e.key == Key.DirectionLeft) -1 else 1
                 if (i in f.times.indices) { f.choose(i, now); Sfx.move(i + 3) } else Sfx.edge()
             }
-            e.key == Key.DirectionDown -> if (!up) {
-                if (f.another(now)) { f.cycle(now); Sfx.move(4) } else Sfx.edge()
+            e.key == Key.DirectionUp || e.key == Key.DirectionDown -> if (!up) {
+                if (f.cycle(now, previous = e.key == Key.DirectionUp)) Sfx.move(4) else Sfx.edge()
             }
-            isOk(e) -> if (!up) {
-                if (e.nativeKeyEvent.repeatCount == 0) f.armed = true
-            } else if (f.armed) {
-                f.armed = false
+            isOk(e) || (isPlay(e) && f.selected != null) -> if (!up) {
+                if (e.nativeKeyEvent.repeatCount == 0) f.armed = e.key
+            } else if (f.armed == e.key && !s.launchPending) {
+                f.armed = null
                 Sfx.select()
-                f.confirm(s, act, now)
+                f.confirm(s, now, if (isOk(e)) s::showInfo else act::open)
             }
             isMedia(e) -> return false
         }
         return true
     }
-    s.detail?.let { return detailKey(s, act, it, e) }
     s.menu?.let { return menuKey(s, act, it, e) }
     s.moving?.let { return moveKey(s, it, e) }
     if (s.panel) {
@@ -316,6 +328,17 @@ private fun handleKey(s: HomeState, act: Actions, e: KeyEvent, fm: FocusManager)
         return true
     }
     if (playKey(s, act, e)) return true
+    // Only a fresh press at the advertised edge counts. Holding Left to scroll home stops at the tile.
+    if (e.key == Key.DirectionLeft || e.key == Key.Back) {
+        val first = s.rows.getOrNull(1)?.firstOrNull() ?: s.rows.firstOrNull()?.firstOrNull()
+        if (s.inviteAt(s.current, first?.key)) {
+            if (!up && e.nativeKeyEvent.repeatCount == 0) {
+                if (e.key == Key.Back) { s.dismissGuide(); Sfx.back() }
+                else { s.quickGuide = true; Sfx.select() }
+            }
+            return true
+        }
+    }
     // Arrows move focus here so each step can play its note, and a dead end can say so.
     val dir = when (e.key) {
         Key.DirectionLeft -> FocusDirection.Left
@@ -390,7 +413,6 @@ private fun pick(s: HomeState, act: Actions, m: TileMenu) {
         MenuAct.ADD_DOCK -> c.pkg?.let(s::addToDock)
         MenuAct.UNDOCK -> { s.hide(c, null); s.toast = "${c.title} is out of the dock" }
         MenuAct.HIDE_APP -> c.pkg?.let(s::hideApp)
-        MenuAct.DETAILS -> { Passed.opened(c.hideId); s.detail = s.detailOf(c) }
     }
 }
 
@@ -761,7 +783,13 @@ private fun Screen(s: HomeState, act: Actions) {
 
     val tile = remember(s, act, motion) {
         // The music's card shows the music on its own; its app is a press away from there.
-        val open: (Card) -> Unit = { c -> if (c.key == HomeState.MUSIC_CARD && s.music != null) s.listen() else act.open(c) }
+        val open: (Card) -> Unit = { c ->
+            when {
+                c.key == HomeState.MUSIC_CARD && s.music != null -> s.listen()
+                c.hasTitle -> s.showInfo(c)
+                else -> act.open(c)
+            }
+        }
         TileSet(motion, { select(it.key); s.focusAt = it.key }, open, s::openMenu, s.rects)
     }
     val allTile = remember(s, act, motion) { TileSet(motion, { s.current = it.key }, act::open, s::openMenu, s.rects) }
@@ -786,9 +814,11 @@ private fun Screen(s: HomeState, act: Actions) {
         // Leave the weather button in the focus tree so a press can return to it from idle.
         val clockOnly = s.idle && !listening
         val statusAlpha by animateFloatAsState(if (clockOnly) 0f else 1f, tween(if (clockOnly) 350 else 250), label = "status")
+        val statusWidth = remember { mutableIntStateOf(0) }
         Status(
             s, wx, now, motion, req(HomeState.WX), { select(it.key); s.focusAt = it.key },
             behind.align(Alignment.TopEnd).padding(top = z.d(42), end = z.d(60))
+                .onSizeChanged { statusWidth.intValue = it.width }
                 .rising(200f, always = true).graphicsLayer { alpha = statusAlpha },
         )
         AnimatedVisibility(
@@ -802,6 +832,8 @@ private fun Screen(s: HomeState, act: Actions) {
             }
         }
         NowPlaying(s)
+
+        if (s.offerGuide) GuideInvitation(s, focused, firstKey, statusWidth, Modifier.rising(200f))
 
         if (chooser == null) Box(Modifier.offset(z.d(72), z.d(176)).graphicsLayer { alpha = ui }.rising(300f)) { Hero(hero, s, now.timeInMillis, motion) }
         if (briefA > 0f) (s.brief ?: lastBrief)?.let { b ->
@@ -847,7 +879,7 @@ private fun Screen(s: HomeState, act: Actions) {
         )
 
         if (s.allApps) AllApps(s, act, allTile)
-        if (chooser != null) FinishByScreen(s, chooser, choiceNow)
+        if (chooser != null && s.detail == null) FinishByScreen(s, chooser, choiceNow, act)
         Menu(s)
         Panel(s)
         DetailLayer(s, act)
@@ -1014,24 +1046,24 @@ private fun Hero(hero: State<Card?>, s: HomeState, now: Long, motion: Boolean) {
                 }
                 Row(Modifier.height(z.d(24)), verticalAlignment = Alignment.CenterVertically) {
                     if (label.isNotEmpty()) T(label.uppercase(), 16f, 600, .9f, .14f)
-                    // A faded Home still has semantics. Only announce OK while it acts on this card.
-                    val onHome = s.plain && s.brief == null && !s.settings && !s.guide && s.phoneUrl == null
-                    if (onHome && (card.kind == Kind.TITLE || card.continuing)) {
+                    // A faded Home still has semantics. Only announce shortcuts that work now.
+                    if (s.onHome && (card.kind == Kind.TITLE || card.continuing)) {
                         if (label.isNotEmpty()) Spacer(Modifier.width(z.d(20)))
-                        Box(
-                            Modifier.border(z.d(1.3f), Color.White.copy(alpha = .8f), RoundedCornerShape(z.d(6)))
-                                .padding(horizontal = z.d(6), vertical = z.d(1)),
-                        ) {
-                            T("OK", 14f, 600)
+                        if (card.hasTitle) {
+                            KeyHint("OK", "Info")
+                            Spacer(Modifier.width(z.d(22)))
+                            KeyHint(RemoteSymbol.PLAY_PAUSE, s.playbackLabel(card))
+                            Spacer(Modifier.width(z.d(22)))
+                            KeyHint(RemoteSymbol.MENU, "Options")
+                        } else {
+                            KeyHint("OK", s.playbackLabel(card))
                         }
-                        Spacer(Modifier.width(z.d(8)))
-                        T(s.playbackLabel(card), 18f, 500, .94f)
                     }
                 }
                 Box(Modifier.height(z.d(108)).widthIn(max = z.d(1130)), contentAlignment = Alignment.CenterStart) { T(card.title, 72f, 600, spacing = -.03f) }
                 // Only for titles you haven't started: a show you're midway through has its own time left.
                 val timing = card.takeIf { it.kind == Kind.TITLE }?.let(s::detailKey)?.let { s.details[it] }?.let { Details.onHome(it, now) }
-                // The service is already named beside OK. Keep the space below for viewing time.
+                // The service is already named above. Keep the space below for viewing time.
                 val meta = when {
                     timing == null -> card.meta
                     card.meta.isEmpty() -> timing
