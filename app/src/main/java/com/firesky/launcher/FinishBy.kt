@@ -43,11 +43,9 @@ internal fun HomeState.choices(): List<Choice> {
                 w.durationMs - w.progressMs
             }
             c.key.startsWith("t-new-") -> {
-                val show = shows.values.firstOrNull { c.key == "t-new-${it.id}" } ?: return@mapNotNull null
-                val e = show.last ?: return@mapNotNull null
-                episode = "S${e.season} E${e.episode}"
-                val runtime = e.minutes.takeIf { it > 0 } ?: show.runtimes[e.season]?.getOrNull(e.episode - 1)
-                (runtime ?: 0) * MINUTE
+                val (number, minutes) = newEpisode(c) ?: return@mapNotNull null
+                episode = number
+                minutes * MINUTE
             }
             c.kind == Kind.TITLE -> {
                 if (c.hideId?.startsWith("title:m") != true) return@mapNotNull null

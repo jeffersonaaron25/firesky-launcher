@@ -175,6 +175,8 @@ class FinishByPreviewTest {
         press(Key.DirectionRight)
         press(Key.DirectionRight)
         press(Key.Enter)
+        // Saving changes the label, not the tile's width, so the tiles after it stay where they were.
+        assertEquals(last.left, text("Not interested").fetchSemanticsNodes().single().boundsInRoot.left, 1f)
         val label = text("Unsave").fetchSemanticsNodes().single().boundsInRoot
         val saved = rule.onRoot().captureToImage().toPixelMap()
         val x = (label.left - 17 * scale).toInt()
@@ -238,6 +240,26 @@ class FinishByPreviewTest {
         press(Key.DirectionUp)
         text("A town").assertCountEquals(1)
         assertTrue(thumbnail().green > .9f)
+    }
+
+    @Test fun aNewEpisodeIsTimedByItsOwnLengthOnHomeAndOnItsPage() {
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        s.watching = listOf(Watching.Item("service", "abc", "Harbour", 2, 4, null, "resume",
+            Long.MAX_VALUE, "page", 60_000, 600_000, System.currentTimeMillis()))
+        s.shows = mapOf("Harbour" to Shows.Info(42, emptyMap(), null, Shows.Ep(2, 5, today, 27)))
+        // The show's episodes usually run 20 minutes. This one runs 27.
+        s.details = mapOf("title:t42" to info("title:t42", "Harbour", "A town by the sea."))
+        rule.mainClock.autoAdvance = false
+        rule.setContent { Home(s, act) }
+        rule.mainClock.advanceTimeBy(700)
+        press(Key.DirectionRight)
+        text("S2 E5 · out today · 27 min · ends").assertCountEquals(1)
+        text("per episode").assertCountEquals(0)
+        press(Key.DirectionCenter)
+        rule.mainClock.advanceTimeBy(700)
+        text("S2 E5 · 27 min · ends").assertCountEquals(1)
+        text("if you start now").assertCountEquals(1)
+        text("Episodes about").assertCountEquals(0)
     }
 
     @Test fun missingSeriesInfoKeepsTheEpisodeAndItsTimeWithoutBorrowingOtherTitles() {

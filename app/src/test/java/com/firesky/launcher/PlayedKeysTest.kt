@@ -92,6 +92,30 @@ class PlayedKeysTest {
         assertNull(s.detail)
     }
 
+    /**
+     * Just after FireSky starts, laying out the opened row can hold up the main thread for half a
+     * second. The release of the Right that opened it is then handled late, though it was pressed in time.
+     */
+    @Test fun aReleaseHandledLateStillOpensOnThePick() {
+        s.titles = (1..4).map { Tmdb.Item(it, false, "Show $it", true, s.apps.first().pkg, "/b$it.jpg", 10.0 - it, null) }
+        val art = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
+        s.titles.forEach { s.thumbs["t-${it.key}"] = art }
+        rule.mainClock.advanceTimeBy(700)
+        assertEquals("t-title:t1", s.focusAt)
+        val pressed = SystemClock.uptimeMillis()
+        rule.runOnUiThread {
+            rule.activity.dispatchKeyEvent(KeyEvent(pressed, pressed, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT, 0))
+        }
+        ShadowSystemClock.advanceBy(Duration.ofMillis(HomeState.REVEAL_HOLD_MS + 100))
+        rule.runOnUiThread {
+            rule.activity.dispatchKeyEvent(KeyEvent(pressed, pressed + 40, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT, 0))
+        }
+        rule.mainClock.advanceTimeBy(120)
+        assertEquals("t-title:t2", s.focusAt)
+        assertNull(s.reveal)
+        assertEquals(emptyList<String>(), opened)
+    }
+
     @Test fun aBurstAcrossTheDockTargetsItsNeighboursDirectly() {
         val dock = s.dock().map { it.key }
         // Record direct requests while still moving real Compose focus.

@@ -515,6 +515,18 @@ class HomeState {
     internal fun infoFor(c: Card): Details.Info? =
         details[detailKey(c)] ?: saved[c.hideId]?.fallback()
 
+    /** A new episode's number and its own length in minutes, 0 while TMDB doesn't know it. */
+    internal fun newEpisode(c: Card): Pair<String, Int>? {
+        val show = shows.values.firstOrNull { c.key == "t-new-${it.id}" } ?: return null
+        val e = show.last ?: return null
+        val minutes = e.minutes.takeIf { it > 0 } ?: show.runtimes[e.season]?.getOrNull(e.episode - 1) ?: 0
+        return "S${e.season} E${e.episode}" to minutes
+    }
+
+    /** "27 min · ends 9:41 PM" for a new episode of known length. A show's typical length is only an estimate. */
+    internal fun episodeTiming(c: Card, now: Long): String? =
+        newEpisode(c)?.second?.takeIf { it > 0 }?.let { "${Details.duration(it)} · ${Shows.endsAt(now, it * 60_000L)}" }
+
     /** OK never launches a named title, even if the provider hasn't supplied a synopsis. */
     fun showInfo(c: Card) {
         moved = true

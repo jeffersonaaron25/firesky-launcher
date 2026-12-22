@@ -14,6 +14,8 @@ The release workflow publishes that section as the release notes, and stops if i
 - Save a film or show for later from its info page
 - Find saved films that fit your evening in Finish by
 - Preview new episodes without seeing the plot or a scene
+- See a new episode's own length on Home and its info page
+- Reach more suggestions with Right just after FireSky starts
 
 ## 1.12.0 - 2026-12-21
 

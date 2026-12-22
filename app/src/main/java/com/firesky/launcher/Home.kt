@@ -224,7 +224,10 @@ private fun handleKey(s: HomeState, act: Actions, e: KeyEvent, fm: FocusManager)
     s.lastInput = SystemClock.uptimeMillis()
     // A quick Right, OK can arrive together when Home replays the remote. Don't open the old card.
     s.reveal?.let {
-        if (it.fresh()) {
+        // Go by when the press was made. Laying out the opened row can hold up the main thread for
+        // half a second just after FireSky starts, so even the release of the Right that opened
+        // it can be handled late. Counted as late, it would cancel the move to the pick.
+        if (it.fresh(e.nativeKeyEvent.eventTime)) {
             it.presses.add(android.view.KeyEvent(e.nativeKeyEvent))
             return true
         }
@@ -1066,7 +1069,9 @@ private fun Hero(hero: State<Card?>, s: HomeState, now: Long, motion: Boolean) {
                 }
                 Box(Modifier.height(z.d(108)).widthIn(max = z.d(1130)), contentAlignment = Alignment.CenterStart) { T(card.title, 72f, 600, spacing = -.03f) }
                 // Only for titles you haven't started: a show you're midway through has its own time left.
-                val timing = card.takeIf { it.kind == Kind.TITLE }?.let(s::infoFor)?.let { Details.onHome(it, now) }
+                // A new episode has a length of its own, as Finish by and its page say.
+                val timing = s.episodeTiming(card, now)
+                    ?: card.takeIf { it.kind == Kind.TITLE }?.let(s::infoFor)?.let { Details.onHome(it, now) }
                 // The service is already named above. Keep the space below for viewing time.
                 val meta = when {
                     timing == null -> card.meta

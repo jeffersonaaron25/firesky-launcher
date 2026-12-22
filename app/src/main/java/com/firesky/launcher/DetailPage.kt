@@ -35,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -46,6 +47,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -170,7 +172,8 @@ fun DetailLayer(s: HomeState, act: Actions) {
         val rise = remember(p.card.key) { Animatable(0f) }
         LaunchedEffect(p.card.key) { rise.animateTo(1f, tween(RISE_MS, easing = FastOutSlowInEasing)) }
         DetailPage(p, art, s.playbackLabel(p.card), s.wx?.sun ?: Sky.DEFAULT_SUN, rise.value, lift = s.live?.lift ?: 0f, logo = logo,
-            saved = p.card.hideId in s.saved)
+            saved = p.card.hideId in s.saved,
+            timing = s.newEpisode(p.card)?.first?.let { n -> s.episodeTiming(p.card, System.currentTimeMillis())?.let { "$n · $it if you start now" } })
     }
 }
 
@@ -346,7 +349,7 @@ private fun windowsOf(p: Places.Land, hz: Float, lit: Float): List<Path?> = List
 @Composable
 fun DetailPage(
     d: Detail, art: ImageBitmap?, action: String, sun: Sun = Sky.DEFAULT_SUN, rise: Float = 1f, minute: Float? = null, lift: Float = 0f,
-    logo: ImageBitmap? = null, saved: Boolean = false,
+    logo: ImageBitmap? = null, saved: Boolean = false, timing: String? = null,
 ) {
     val z = LocalDz.current
     val i = d.info
@@ -402,7 +405,7 @@ fun DetailPage(
                 // Partway through a show, the card already knows where you are and when this episode ends.
                 val going = c.meta.takeIf { c.continuing && it.isNotEmpty() }
                     ?.let { m -> listOf(m, c.sub.substringBefore(" · ")).filter { it.isNotEmpty() }.joinToString(" · ") }
-                (going ?: Details.tonight(i, System.currentTimeMillis()))?.let {
+                (going ?: timing ?: Details.tonight(i, System.currentTimeMillis()))?.let {
                     Spacer(Modifier.height(z.d(16)))
                     T(it, 20f, 500, color = WARM)
                 }
@@ -427,31 +430,45 @@ fun DetailPage(
                     when (act) {
                         DetailAct.PLAY -> action
                         DetailAct.TRAILER -> "Trailer"
-                        DetailAct.SAVE -> if (saved) "Unsave" else "Save for later"
+                        DetailAct.SAVE -> if (saved) "Unsave" else SAVE_LABEL
                         DetailAct.LIKED -> MenuAct.LIKED.label
                         DetailAct.DISLIKED -> MenuAct.DISLIKED.label
                         DetailAct.HIDE -> if (d.card.hideId?.startsWith("title:") == true) MenuAct.NOT_INTERESTED.label else "Hide this"
                     },
                     n == d.index, compact = d.acts.size >= 6,
                     bookmark = saved.takeIf { act == DetailAct.SAVE },
+                    widest = SAVE_LABEL.takeIf { act == DetailAct.SAVE },
                 )
             }
         }
     }
 }
 
+private const val SAVE_LABEL = "Save for later"
+
 @Composable
-private fun ActTile(label: String, picked: Boolean, compact: Boolean, bookmark: Boolean?) {
+private fun ActTile(label: String, picked: Boolean, compact: Boolean, bookmark: Boolean?, widest: String? = null) {
     val z = LocalDz.current
     // The picked tile turns white and stays its size, so the bar's edges stay even around it.
     val ink = if (picked) Color(0xFF0B0E15) else Color.White
-    Row(
+    Box(
         Modifier
             .background(if (picked) Color.White else Color.White.copy(alpha = .09f), RoundedCornerShape(z.d(14)))
             .height(z.d(56)).padding(horizontal = z.d(if (compact) 16 else 24)),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(z.d(10)),
+        contentAlignment = Alignment.Center,
     ) {
+        // Saving swaps the label. The tile keeps the longer one's width, so the tiles beside it stay put.
+        if (widest != null && widest != label) {
+            ActLabel(widest, compact, ink, bookmark, picked, Modifier.alpha(0f).clearAndSetSemantics { })
+        }
+        ActLabel(label, compact, ink, bookmark, picked)
+    }
+}
+
+@Composable
+private fun ActLabel(label: String, compact: Boolean, ink: Color, bookmark: Boolean?, picked: Boolean, modifier: Modifier = Modifier) {
+    val z = LocalDz.current
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(z.d(10))) {
         if (bookmark != null) Bookmark(if (bookmark && !picked) WARM else ink, bookmark)
         T(label, if (compact) 20f else 21f, 600, color = ink)
     }
