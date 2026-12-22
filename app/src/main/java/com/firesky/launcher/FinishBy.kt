@@ -27,8 +27,8 @@ internal class Choice(val card: Card, val ms: Long, val episode: String? = null)
  * suggestions beyond the short row. No catalogue requests, artwork loads or disk reads on a press. */
 internal fun HomeState.choices(): List<Choice> {
     val resting = Passed.resting()
-    return tonight(limit = MAX_CHOICES).mapNotNull { c ->
-        if (c.pkg in hiddenApps || c.hideId in resting || c.title.isBlank()) return@mapNotNull null
+    return tonight(limit = MAX_CHOICES, savedFirst = true).mapNotNull { c ->
+        if (c.pkg in hiddenApps || (!c.saved && c.hideId in resting) || c.title.isBlank()) return@mapNotNull null
         var episode: String? = null
         val ms = when {
             c.kind == Kind.KODI -> {
@@ -50,8 +50,9 @@ internal fun HomeState.choices(): List<Choice> {
                 (runtime ?: 0) * MINUTE
             }
             c.kind == Kind.TITLE -> {
-                val info = details[c.hideId]?.takeIf { it.movie } ?: return@mapNotNull null
-                info.minutes * MINUTE
+                if (c.hideId?.startsWith("title:m") != true) return@mapNotNull null
+                val minutes = details[c.hideId]?.minutes?.takeIf { it > 0 } ?: saved[c.hideId]?.minutes
+                (minutes ?: 0) * MINUTE
             }
             else -> return@mapNotNull null
         }

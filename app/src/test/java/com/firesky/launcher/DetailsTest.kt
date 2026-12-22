@@ -184,8 +184,8 @@ class DetailsTest {
     @Test fun thePageOffersOnlyWhatItCanDo() {
         val withTrailer = Details.parse(film, true, "US", "en-US")
         val without = Details.parse(show, false, "US", "en-US")
-        assertEquals(listOf(DetailAct.PLAY, DetailAct.TRAILER, DetailAct.LIKED, DetailAct.DISLIKED, DetailAct.HIDE), Detail.acts(card("title:m77"), withTrailer, youtube = true))
-        assertEquals(listOf(DetailAct.PLAY, DetailAct.LIKED, DetailAct.DISLIKED, DetailAct.HIDE), Detail.acts(card("title:m77"), withTrailer, youtube = false))
+        assertEquals(listOf(DetailAct.PLAY, DetailAct.TRAILER, DetailAct.SAVE, DetailAct.LIKED, DetailAct.DISLIKED, DetailAct.HIDE), Detail.acts(card("title:m77"), withTrailer, youtube = true))
+        assertEquals(listOf(DetailAct.PLAY, DetailAct.SAVE, DetailAct.LIKED, DetailAct.DISLIKED, DetailAct.HIDE), Detail.acts(card("title:m77"), withTrailer, youtube = false))
         // A card that isn't a title FireSky offered can only be hidden.
         assertEquals(listOf(DetailAct.PLAY, DetailAct.HIDE), Detail.acts(card("watch:x:1"), without, youtube = true))
         assertEquals(listOf(DetailAct.PLAY), Detail.acts(card(null), without, youtube = true))

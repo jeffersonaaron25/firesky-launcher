@@ -86,11 +86,15 @@ object Details {
         return of(region) ?: of("US") ?: ""
     }
 
+    internal fun duration(m: Int) = when {
+        m <= 0 -> ""
+        m < 60 -> "$m min"
+        m % 60 == 0 -> "${m / 60} h"
+        else -> "${m / 60} h ${m % 60} min"
+    }
+
     private fun length(j: JSONObject, movie: Boolean): String {
-        if (movie) {
-            val m = j.optInt("runtime")
-            return when { m <= 0 -> ""; m < 60 -> "$m min"; m % 60 == 0 -> "${m / 60} h"; else -> "${m / 60} h ${m % 60} min" }
-        }
+        if (movie) return duration(j.optInt("runtime"))
         val n = j.optInt("number_of_seasons")
         return when { n <= 0 -> ""; n == 1 -> "1 season"; else -> "$n seasons" }
     }

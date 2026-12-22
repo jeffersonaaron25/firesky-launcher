@@ -39,6 +39,67 @@ class FinishByTest {
             0.0, 0, emptyList(), "", null, minutes)
     }
 
+    @Test fun cachedDetailsAndArtworkStayWithASavedTitleWhenTheFeedRotates() {
+        val ctx = RuntimeEnvironment.getApplication()
+        s.load(ctx)
+        movie(1, 22)
+        val card = s.tonight().single()
+        Details.keep(ctx, s.details.getValue("title:m1"))
+        val image = java.io.File(ctx.filesDir, "art/poster")
+        image.parentFile!!.mkdirs()
+        image.outputStream().use {
+            Bitmap.createBitmap(32, 18, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+        s.toggleSaved(card)
+        val restored = HomeState().apply { load(ctx); apps = s.apps }
+        assertEquals("poster", restored.backdrop(restored.tonight().single()))
+        kotlinx.coroutines.runBlocking { restored.restoreSaved(ctx) }
+        assertEquals("Film 1", restored.details["title:m1"]?.title)
+        assertEquals(32, restored.thumbs["t-title:m1"]?.width)
+    }
+
+    @Test fun savingBeforeInfoArrivesKeepsTheRuntimeOnceKnown() {
+        val ctx = RuntimeEnvironment.getApplication()
+        s.load(ctx)
+        movie(1, 22)
+        val info = s.details
+        s.details = emptyMap()
+        s.toggleSaved(s.tonight().single())
+        assertTrue(s.choices().isEmpty())
+        s.details = info
+        val restored = HomeState().apply { load(ctx); apps = s.apps }
+        assertEquals(22 * 60_000L, restored.choices().single().ms)
+        restored.showInfo(restored.tonight().single())
+        assertEquals(22, restored.detail!!.info.minutes)
+        assertEquals("22 min", restored.detail!!.info.length)
+    }
+
+    @Test fun aSavedFilmKeepsItsServiceAndOnlyStepsAsideForTheSamePage() {
+        movie(1, 22)
+        val film = s.tonight().single().copy(link = "page")
+        s.toggleSaved(film)
+        s.titles = listOf(Tmdb.Item(1, true, "Film 1", true, Kodi.PKG, "art", 90.0, "other"))
+        assertEquals("page", s.tonight().single().link)
+        s.watching = listOf(Watching.Item("service", "abc", "Film 1", null, null, null, null, 0, "page",
+            60_000, 22 * 60_000L, evening))
+        assertEquals(listOf("t-w-abc"), s.choices().map { it.card.key })
+        s.watching = emptyList()
+        assertEquals("service", s.choices().single().card.pkg)
+        s.apps = s.apps.filter { it.pkg != "service" }
+        assertTrue(s.tonight().isEmpty())
+    }
+
+    @Test fun aSavedSeriesIsNeverTimedFromAnEpisodeAverage() {
+        movie(1, 22)
+        val card = s.tonight().single().copy(key = "t-title:t1", hideId = "title:t1")
+        s.titles = emptyList()
+        s.details = mapOf("title:t1" to Details.Info("title:t1", "Series", "", "", "", "", emptyList(),
+            0.0, 0, emptyList(), "", null, 22))
+        s.toggleSaved(card)
+        assertTrue(s.tonight().single().saved)
+        assertTrue(s.choices().isEmpty())
+    }
+
     @Test fun exactBoundaryIncludesThreeMinutesToGetStartedButNeverRoundsDown() {
         s.watching = listOf(episode("a", 180_000, 3_000_000))
         val f = FinishBy(s.choices(), evening)

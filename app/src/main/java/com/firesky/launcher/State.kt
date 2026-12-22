@@ -46,6 +46,8 @@ data class Card(
     val notes: List<String> = emptyList(),
     /** Why a pick is in the row: "Shot by Roger Deakins, as was Sicario, which you finished". */
     val why: String = "",
+    val saved: Boolean = false,
+    val unstartedEpisode: Boolean = false,
 )
 
 /** The first suggestion ends the short row. New episodes and everything you're midway through stay. */
@@ -141,7 +143,19 @@ class HomeState {
     /** A title's own page, when one is open. */
     var detail by mutableStateOf<Detail?>(null)
     /** What TMDB says about the titles on show, by [Details.key]. */
-    var details by mutableStateOf<Map<String, Details.Info>>(emptyMap())
+    private var known by mutableStateOf<Map<String, Details.Info>>(emptyMap())
+    var details: Map<String, Details.Info>
+        get() = known
+        set(value) {
+            known = value
+            // Saving while info loads must work offline after the next restart too.
+            if (saved.isEmpty()) return
+            val updated = saved.mapValues { (id, title) ->
+                val minutes = value[id]?.minutes ?: 0
+                if (minutes > 0 && minutes != title.minutes) title.copy(minutes = minutes) else title
+            }
+            if (updated != saved) keepSaved(updated)
+        }
     /** FireSky's own settings, and the line selected in them. */
     var settings by mutableStateOf(false)
     var settingsIndex by mutableIntStateOf(0)
@@ -202,6 +216,8 @@ class HomeState {
     val rects = HashMap<String, Rect>()
 
     var titles by mutableStateOf<List<Tmdb.Item>>(emptyList())
+    internal var saved by mutableStateOf<Map<String, SavedTitle>>(emptyMap())
+        private set
     /** What's been learned from watching, and the titles picks are made from. */
     var pool by mutableStateOf<Picks.Pool?>(null)
     /** A pretend sky for trying the weather's pick out over adb; "none" for no story. */
@@ -232,6 +248,7 @@ class HomeState {
     fun load(ctx: Context) {
         val l = Layout(ctx)
         layout = l
+        saved = l.saved
         offerGuide = !l.guideHidden
         order = l.order; hidden = l.hidden; hiddenCards = l.cards; added = l.added; hiddenApps = l.apps
         skippedOn = l.skippedOn
@@ -300,8 +317,36 @@ class HomeState {
         Card(WX, Kind.WEATHER, null, "Now", w.condition, "Feels ${w.feels}° · Wind ${w.wind} ${Prefs.windUnit}", SKY)
     }
 
-    /** The Tonight row, best guess first: a PS5 that is on, what you paused, what you usually open now, then what's new. */
-    fun tonight(limit: Int = MAX_CARDS): List<Card> {
+    /** Keep the service and its picture together, even for a title offered by two apps. */
+    internal fun backdrop(c: Card): String? =
+        titles.firstOrNull { it.key == c.hideId && it.pkg == c.pkg }?.backdrop
+            ?: pool?.cands?.firstOrNull { it.key == c.hideId && it.pkg == c.pkg }?.backdrop
+            ?: saved[c.hideId]?.backdrop
+
+    internal fun toggleSaved(c: Card) {
+        val id = c.hideId?.takeIf { it.startsWith("title:") } ?: return
+        val pkg = c.pkg ?: return
+        if (id in saved) {
+            unsave(id)
+            return
+        }
+        val title = SavedTitle(id, c.title, pkg, c.link, backdrop(c), details[id]?.minutes ?: 0, Passed.today())
+        keepSaved(mapOf(id to title) + saved)
+        Passed.opened(id)
+    }
+
+    private fun unsave(id: String) {
+        if (id in saved) keepSaved(saved - id)
+    }
+
+    private fun keepSaved(titles: Map<String, SavedTitle>) {
+        saved = titles
+        layout?.saved = titles
+    }
+
+    /** Keep one featured suggestion. Right reveals saved titles before the rest of discovery.
+     * Finish by instead gives saved films first refusal after Continue and new episodes. */
+    fun tonight(limit: Int = MAX_CARDS, savedFirst: Boolean = false): List<Card> {
         settingsTick
         val out = mutableListOf<Card>()
         // Until Home opens FireSky, the first thing here says how.
@@ -334,7 +379,8 @@ class HomeState {
                 val info = shows[w.title]
                 val name = info?.name?.ifBlank { null } ?: w.title
                 val sub = if (info != null && w.season != null && w.episode != null) listOfNotNull(Shows.rest(info, w.season, w.episode), Shows.coming(info, w.season)).joinToString(" · ") else ""
-                w to Card(w.key, Kind.RESUME, a.pkg, "Continue", name, meta, hues[w.key] ?: a.hue, progress = w.progress, hideId = "watch:${w.pkg}:${w.id}", sub = sub)
+                w to Card(w.key, Kind.RESUME, a.pkg, "Continue", name, meta, hues[w.key] ?: a.hue, progress = w.progress, hideId = "watch:${w.pkg}:${w.id}", sub = sub,
+                    unstartedEpisode = w.season != null && w.episode != null && w.progressMs <= 0)
             }
         }
         // A new episode or season of something you watch, out in the last couple of days.
@@ -344,7 +390,8 @@ class HomeState {
             app(w.pkg)?.let { a ->
                 Card("t-new-${info.id}", Kind.TITLE, a.pkg, if (e.episode <= 1) "New season" else "New episode", info.name.ifBlank { w.title },
                     "S${e.season} E${e.episode} · out ${if (e.date == java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(now))) "today" else "now"}",
-                    hues[w.key] ?: a.hue, hideId = "new:${info.id}:${e.season}:${e.episode}", link = w.page)
+                    hues[w.key] ?: a.hue, hideId = "new:${info.id}:${e.season}:${e.episode}", link = w.page,
+                    unstartedEpisode = true)
             }
         }
         // A bare resume only knows the app. The app's own named one replaces it, unless the bare one
@@ -373,7 +420,9 @@ class HomeState {
         // Trending fill whatever is left, as before anything has been learned.
         // A show in Continue or New episode doesn't need a second introduction as a pick.
         val onScreen = mine.mapNotNullTo(HashSet()) { detailKey(it) }
-        val gone = hiddenCards + saidCards + onScreen + skippedToday
+        val unavailable = hiddenCards + saidCards + onScreen + skippedToday
+        val bookmarks = savedCards(unavailable, now)
+        val gone = if (saved.isEmpty()) unavailable else unavailable + (saved.keys - bookmarks.keys)
         val skip = gone + Passed.resting()
         val chosen = pool?.let { p -> Picks.row(p, sky(), room, skip, { app(it.pkg) != null && "t-${it.key}" in thumbs }, week()) }.orEmpty()
         val picked = chosen.map { p ->
@@ -388,9 +437,17 @@ class HomeState {
             val have = feed.mapTo(HashSet()) { it.key }
             feed = feed + Tmdb.pick(usable.filter { it.key !in have }, useMinutes, gone, room - picked.size - feed.size)
         }
-        return mine + picked + feed.map { t ->
+        val suggestions = picked + feed.map { t ->
             val a = app(t.pkg)!!
             Card("t-${t.key}", Kind.TITLE, t.pkg, if (t.isNew) "New" else "Trending", t.title, "", hues["t-${t.key}"] ?: a.hue, hideId = t.key, link = t.link)
+        }
+        if (bookmarks.isEmpty()) return mine + suggestions
+        val featured = if (savedFirst) null else suggestions.firstOrNull()
+        return buildList {
+            addAll(mine)
+            if (featured != null) add(bookmarks[featured.hideId] ?: featured)
+            for (c in bookmarks.values) if (c.key != featured?.key) add(c)
+            for (c in suggestions) if (c !== featured && c.hideId !in saved) add(c)
         }
     }
 
@@ -405,7 +462,7 @@ class HomeState {
         if (!plain || brief != null || settings || guide) return
         val row = rows.getOrNull(1) ?: return
         val looked = row.take(IN_VIEW) + row.filter { it.key == current }
-        Passed.seen(looked.mapNotNullTo(LinkedHashSet()) { c -> c.hideId?.takeIf { it.startsWith("title:") } })
+        Passed.seen(looked.mapNotNullTo(LinkedHashSet()) { c -> c.hideId?.takeIf { !c.saved && it.startsWith("title:") } })
     }
 
     /** The sky outside as picks see it, from the forecast and whether it's night. */
@@ -455,12 +512,15 @@ class HomeState {
         else -> watchingFor(c)?.takeIf { it.season != null }?.let { shows[it.title] }?.let { Details.key(false, it.id) }
     }
 
+    internal fun infoFor(c: Card): Details.Info? =
+        details[detailKey(c)] ?: saved[c.hideId]?.fallback()
+
     /** OK never launches a named title, even if the provider hasn't supplied a synopsis. */
     fun showInfo(c: Card) {
         moved = true
         Passed.opened(c.hideId)
         val key = detailKey(c)
-        val info = details[key] ?: Details.Info(
+        val info = infoFor(c) ?: Details.Info(
             key = key ?: c.key, title = c.title, overview = c.why, years = "", rated = "", length = "",
             genres = emptyList(), score = 0.0, votes = 0, cast = emptyList(), by = "", trailer = null,
         )
@@ -536,6 +596,7 @@ class HomeState {
         if (id == "ps5") { Prefs.set(Prefs.PS5, "off"); settingsTick++; toast = "PlayStation tile off. FireSky settings can bring it back" }
         else if (id != null) { hidden = hidden + id; layout?.hidden = hidden; toast = "${c.title} moved to All apps" }
         else c.hideId?.let {
+            unsave(it)
             hiddenCards = hiddenCards + it; layout?.cards = hiddenCards
             // A title counts against what it shares, so the picks are learned again.
             if (it.startsWith("title:")) { toast = "Not interested in ${c.title}"; relearn() } else toast = "${c.title} hidden"
@@ -553,6 +614,7 @@ class HomeState {
     /** You've seen [c]'s title somewhere else, and [liked] it or not. It leaves the row and the picks learn from it. */
     fun seenIt(c: Card, liked: Boolean, next: String?) {
         val key = c.hideId?.takeIf { it.startsWith("title:") } ?: return
+        unsave(key)
         Taste.say(key, c.title, c.pkg.orEmpty(), liked)
         saidCards = saidCards + key
         toast = if (liked) "Noted: you liked ${c.title}" else "Noted: ${c.title} wasn't for you"
@@ -591,7 +653,17 @@ class HomeState {
     /** The dock and the Tonight row as they're shown, so the key handler needn't work them out on every press. */
     var rows: List<List<Card>> = emptyList()
     /** Only the cards in [rows] are drawn, focusable or counted as seen. */
-    var browsing by mutableStateOf(false)
+    var browseCount by mutableIntStateOf(0)
+        private set
+    val browsing get() = browseCount > 0
+
+    /** Only compose the next group when Right reaches it. One press still moves one tile. */
+    internal fun more(next: String) {
+        moved = true
+        browseCount = rows[1].size + MAX_CARDS
+        reveal = Reveal(next)
+    }
+
     var nextPick: String? = null
     /**
      * A newly revealed or replaced pick isn't laid out until the next frame. Keep presses in that gap, but
@@ -615,7 +687,7 @@ class HomeState {
         val pick = short.lastOrNull()?.key
         if (current in gone) pick?.let { focusNow(it) }
         if (shelfAt in gone) shelfAt = pick
-        browsing = false
+        browseCount = 0
     }
 
     /** Where you last were in the Tonight row and in the dock, for coming back to it. */
@@ -651,7 +723,7 @@ class HomeState {
         finishBy = null
         stopFollowing()
         reveal = null
-        browsing = false
+        browseCount = 0
         // The dock and row scroll back to the start. Up and Down must start fresh there too.
         dockAt = null
         shelfAt = null
@@ -757,6 +829,9 @@ class HomeState {
 /** Your dock order and what you've hidden, kept across restarts. */
 private class Layout(ctx: Context) {
     private val p = ctx.getSharedPreferences("dock", Context.MODE_PRIVATE)
+    var saved: Map<String, SavedTitle>
+        get() = SavedTitle.decode(p.getString("saved", null))
+        set(v) { p.edit { putString("saved", SavedTitle.encode(v.values)) } }
     var guideHidden: Boolean
         get() = p.getBoolean("guideHidden", false)
         set(v) { p.edit { putBoolean("guideHidden", v) } }

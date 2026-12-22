@@ -61,7 +61,7 @@ import java.util.Calendar
 import kotlin.math.roundToInt
 
 /** What a title's page can do, in the order its tiles sit. */
-enum class DetailAct { PLAY, TRAILER, LIKED, DISLIKED, HIDE }
+enum class DetailAct { PLAY, TRAILER, SAVE, LIKED, DISLIKED, HIDE }
 
 /** A title's page as it stands: what's known about it and which tile is picked. */
 class Detail(val card: Card, val info: Details.Info, val acts: List<DetailAct>, val index: Int = 0) {
@@ -77,6 +77,7 @@ class Detail(val card: Card, val info: Details.Info, val acts: List<DetailAct>, 
             return listOfNotNull(
                 DetailAct.PLAY,
                 DetailAct.TRAILER.takeIf { info.trailer != null && youtube },
+                DetailAct.SAVE.takeIf { offered },
                 DetailAct.LIKED.takeIf { offered },
                 DetailAct.DISLIKED.takeIf { offered },
                 DetailAct.HIDE.takeIf { card.hideId != null },
@@ -128,6 +129,7 @@ fun detailKey(s: HomeState, act: Actions, d: Detail, e: KeyEvent): Boolean {
                 }
                 // The page stays, so Back from the trailer comes back to it.
                 DetailAct.TRAILER -> d.info.trailerLink?.let { act.trailer(d.card, it) }
+                DetailAct.SAVE -> s.toggleSaved(d.card)
                 DetailAct.HIDE -> { val next = s.after(d.card); s.detail = null; s.finishBy = null; s.hide(d.card, next) }
                 DetailAct.LIKED, DetailAct.DISLIKED -> {
                     val next = s.after(d.card); s.detail = null; s.finishBy = null
@@ -167,7 +169,8 @@ fun DetailLayer(s: HomeState, act: Actions) {
         val logo by produceState<ImageBitmap?>(null, p.info.logo) { value = p.info.logo?.let { act.logo(it) } }
         val rise = remember(p.card.key) { Animatable(0f) }
         LaunchedEffect(p.card.key) { rise.animateTo(1f, tween(RISE_MS, easing = FastOutSlowInEasing)) }
-        DetailPage(p, art, s.playbackLabel(p.card), s.wx?.sun ?: Sky.DEFAULT_SUN, rise.value, lift = s.live?.lift ?: 0f, logo = logo)
+        DetailPage(p, art, s.playbackLabel(p.card), s.wx?.sun ?: Sky.DEFAULT_SUN, rise.value, lift = s.live?.lift ?: 0f, logo = logo,
+            saved = p.card.hideId in s.saved)
     }
 }
 
@@ -343,7 +346,7 @@ private fun windowsOf(p: Places.Land, hz: Float, lit: Float): List<Path?> = List
 @Composable
 fun DetailPage(
     d: Detail, art: ImageBitmap?, action: String, sun: Sun = Sky.DEFAULT_SUN, rise: Float = 1f, minute: Float? = null, lift: Float = 0f,
-    logo: ImageBitmap? = null,
+    logo: ImageBitmap? = null, saved: Boolean = false,
 ) {
     val z = LocalDz.current
     val i = d.info
@@ -369,7 +372,12 @@ fun DetailPage(
 
         // Where the home screen has it, to the pixel, so opening the page moves nothing you were reading.
         Column(Modifier.offset(z.d(72), z.d(176))) {
-            Box(Modifier.height(z.d(20))) { if (c.label.isNotEmpty()) T(c.label.uppercase(), 14f, 600, .7f, .16f) }
+            val label = when {
+                saved -> if (c.saved) c.label else "Saved"
+                c.saved -> ""
+                else -> c.label
+            }
+            Box(Modifier.height(z.d(20))) { if (label.isNotEmpty()) T(label.uppercase(), 14f, 600, .7f, .16f) }
             Box(Modifier.height(z.d(116)).widthIn(max = z.d(1130)), contentAlignment = Alignment.CenterStart) {
                 // The title's own lettering once it's read, faded in over the name set in type.
                 Crossfade(logo, animationSpec = tween(320), label = "logo") { l ->
@@ -419,11 +427,13 @@ fun DetailPage(
                     when (act) {
                         DetailAct.PLAY -> action
                         DetailAct.TRAILER -> "Trailer"
+                        DetailAct.SAVE -> if (saved) "Unsave" else "Save for later"
                         DetailAct.LIKED -> MenuAct.LIKED.label
                         DetailAct.DISLIKED -> MenuAct.DISLIKED.label
                         DetailAct.HIDE -> if (d.card.hideId?.startsWith("title:") == true) MenuAct.NOT_INTERESTED.label else "Hide this"
                     },
-                    n == d.index,
+                    n == d.index, compact = d.acts.size >= 6,
+                    bookmark = saved.takeIf { act == DetailAct.SAVE },
                 )
             }
         }
@@ -431,15 +441,35 @@ fun DetailPage(
 }
 
 @Composable
-private fun ActTile(label: String, picked: Boolean) {
+private fun ActTile(label: String, picked: Boolean, compact: Boolean, bookmark: Boolean?) {
     val z = LocalDz.current
     // The picked tile turns white and stays its size, so the bar's edges stay even around it.
-    Box(
+    val ink = if (picked) Color(0xFF0B0E15) else Color.White
+    Row(
         Modifier
             .background(if (picked) Color.White else Color.White.copy(alpha = .09f), RoundedCornerShape(z.d(14)))
-            .height(z.d(56)).padding(horizontal = z.d(28)),
-        contentAlignment = Alignment.Center,
+            .height(z.d(56)).padding(horizontal = z.d(if (compact) 16 else 24)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(z.d(10)),
     ) {
-        T(label, 21f, 600, color = if (picked) Color(0xFF0B0E15) else Color.White)
+        if (bookmark != null) Bookmark(if (bookmark && !picked) WARM else ink, bookmark)
+        T(label, if (compact) 20f else 21f, 600, color = ink)
+    }
+}
+
+@Composable
+internal fun Bookmark(ink: Color, filled: Boolean) {
+    val z = LocalDz.current
+    Canvas(Modifier.size(z.d(14), z.d(19))) {
+        val flag = Path().apply {
+            lineTo(size.width, 0f)
+            lineTo(size.width, size.height)
+            lineTo(size.width / 2, size.height * .76f)
+            lineTo(0f, size.height)
+            close()
+        }
+        drawPath(flag, ink, style = androidx.compose.ui.graphics.drawscope.Stroke(z.px(2),
+            join = androidx.compose.ui.graphics.StrokeJoin.Round))
+        if (filled) drawPath(flag, ink)
     }
 }

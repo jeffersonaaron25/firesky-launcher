@@ -162,6 +162,7 @@ class MainActivity : ComponentActivity(), Actions {
                 loadApps()
                 refresh()
                 ready()
+                lifecycleScope.launch { s.restoreSaved(this@MainActivity) }
                 loadTitles()
             } finally {
                 // Without title suggestions there are no more posters to wait for.
@@ -580,6 +581,7 @@ class MainActivity : ComponentActivity(), Actions {
             withContext(Dispatchers.Main) {
                 // Pictures of titles that have left the lists would otherwise be kept for as long as the app runs.
                 val listed = (items.map { it.key } + pool?.cands.orEmpty().map { it.key }).mapTo(HashSet()) { "t-$it" }
+                s.saved.keys.take(HomeState.MAX_CARDS).forEach { listed += "t-$it" }
                 s.thumbs.keys.filter { it.startsWith("t-title:") && it !in listed }.forEach { s.thumbs.remove(it); s.hues.remove(it) }
             }
             val title = s.kodi?.title ?: return@launch
@@ -597,12 +599,15 @@ class MainActivity : ComponentActivity(), Actions {
         val want = (picks.map { it.movie to it.id } + s.watching.filter { it.season != null }.mapNotNull { s.shows[it.title] }.map { false to it.id }).distinct()
         suspend fun show(read: (Boolean, Int) -> Details.Info?) {
             val got = want.mapNotNull { (movie, id) -> read(movie, id) }.associateBy { it.key }
-            withContext(Dispatchers.Main) { if (got.keys != s.details.keys || got.values.any { s.details[it.key] !== it }) s.details = got }
+            withContext(Dispatchers.Main) {
+                val kept = s.details.filterKeys { it in s.saved }
+                s.details = kept + got
+            }
         }
         show { movie, id -> Details.cached(ctx, Details.key(movie, id)) }
         show { movie, id -> Details.get(ctx, movie, id) }
         // Each title's lettering, fetched ahead so its page opens with it.
-        withContext(Dispatchers.Main) { s.details.values.mapNotNull { it.logo } }.forEach { Tmdb.fetch(ctx, LOGO_URL + it, logoName(it)) }
+        withContext(Dispatchers.Main) { want.mapNotNull { (movie, id) -> s.details[Details.key(movie, id)]?.logo } }.forEach { Tmdb.fetch(ctx, LOGO_URL + it, logoName(it)) }
     }
 
     /** Lettering read recently, so going back to a page doesn't read it again. */
@@ -630,9 +635,9 @@ class MainActivity : ComponentActivity(), Actions {
 
     /** The picture a title's page shows across the screen: TMDB's, at its full size. */
     override suspend fun art(c: Card): ImageBitmap? = withContext(Dispatchers.IO) {
-        val path = s.titles.firstOrNull { "t-${it.key}" == c.key }?.backdrop
-            ?: s.pool?.cands?.firstOrNull { "t-${it.key}" == c.key }?.backdrop ?: Tmdb.find(this@MainActivity, c.title)
-        path?.let { Tmdb.art(this@MainActivity, it) }?.let { f ->
+        val path = s.backdrop(c) ?: Tmdb.find(this@MainActivity, c.title) ?: return@withContext null
+        val art = if (Tmdb.on) Tmdb.art(this@MainActivity, path) else Tmdb.cachedArt(this@MainActivity, path.trimStart('/'))
+        art?.let { f ->
             runCatching { BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 })?.asImageBitmap() }.getOrNull()
         }
     }

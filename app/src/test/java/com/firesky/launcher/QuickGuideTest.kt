@@ -140,6 +140,24 @@ class QuickGuideTest {
         assertTrue("below ${red(1052, 660)}", red(1052, 660) > .2f)
     }
 
+    @Test fun leftWorksAsTheFirstTileChangesAfterRestart() {
+        state.value = start().apply { resume = null; liveOk = false }
+        settle()
+        expect(invite)
+        s.resume = Resume.Info(s.apps.first().pkg, 60_000, 600_000, System.currentTimeMillis())
+        settle()
+        expect(invite)
+        assertEquals("t-resume", s.focusAt)
+        press(Key.DirectionLeft)
+        expect("Done")
+        press(Key.Back)
+        s.resume = null
+        settle()
+        expect(invite)
+        press(Key.DirectionLeft)
+        expect("Done")
+    }
+
     @Test fun scrollingLeftStopsAtTheFirstTileWithoutOpeningTheGuide() {
         s.resume = null
         settle()

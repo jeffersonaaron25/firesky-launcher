@@ -92,6 +92,20 @@ class PlayedKeysTest {
         assertNull(s.detail)
     }
 
+    @Test fun aBurstAcrossTheDockTargetsItsNeighboursDirectly() {
+        val dock = s.dock().map { it.key }
+        // Record direct requests while still moving real Compose focus.
+        val move = s.focusNow
+        val requested = mutableListOf<String>()
+        s.focusNow = { key -> requested += key; move(key) }
+        val arrows = List(dock.size) { KeyEvent.KEYCODE_DPAD_RIGHT } +
+            List(dock.size) { KeyEvent.KEYCODE_DPAD_LEFT }
+        play(arrows.flatMap { listOf(it to KeyEvent.ACTION_DOWN, it to KeyEvent.ACTION_UP) })
+        assertEquals(dock.drop(1) + dock.dropLast(1).reversed(), requested)
+        assertEquals(dock.first(), s.focusAt)
+        assertEquals(emptyList<String>(), opened)
+    }
+
     @Test fun playedPressesMoveAndOpenLikeTheRemote() {
         val dock = s.dock().map { it.key }
         assertEquals(dock[0], s.focusAt)
