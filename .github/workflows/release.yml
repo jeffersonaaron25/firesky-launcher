@@ -20,6 +20,14 @@ jobs:
           distribution: temurin
           java-version: "17"
           cache: gradle
+      # Robolectric downloads its Android runtime outside Gradle.
+      - name: Cache Robolectric runtimes
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ runner.os }}-robolectric-${{ hashFiles('app/build.gradle.kts') }}
+          restore-keys: |
+            ${{ runner.os }}-robolectric-
 
       # The notes are this version's section of CHANGELOG.md. TVs show its first points on the update
       # card, so a release without them stops here.
