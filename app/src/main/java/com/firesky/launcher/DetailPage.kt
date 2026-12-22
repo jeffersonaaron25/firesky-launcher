@@ -35,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -46,6 +47,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -61,7 +63,7 @@ import java.util.Calendar
 import kotlin.math.roundToInt
 
 /** What a title's page can do, in the order its tiles sit. */
-enum class DetailAct { PLAY, TRAILER, LIKED, DISLIKED, HIDE }
+enum class DetailAct { PLAY, TRAILER, SAVE, LIKED, DISLIKED, HIDE }
 
 /** A title's page as it stands: what's known about it and which tile is picked. */
 class Detail(val card: Card, val info: Details.Info, val acts: List<DetailAct>, val index: Int = 0) {
@@ -77,6 +79,7 @@ class Detail(val card: Card, val info: Details.Info, val acts: List<DetailAct>, 
             return listOfNotNull(
                 DetailAct.PLAY,
                 DetailAct.TRAILER.takeIf { info.trailer != null && youtube },
+                DetailAct.SAVE.takeIf { offered },
                 DetailAct.LIKED.takeIf { offered },
                 DetailAct.DISLIKED.takeIf { offered },
                 DetailAct.HIDE.takeIf { card.hideId != null },
@@ -128,6 +131,7 @@ fun detailKey(s: HomeState, act: Actions, d: Detail, e: KeyEvent): Boolean {
                 }
                 // The page stays, so Back from the trailer comes back to it.
                 DetailAct.TRAILER -> d.info.trailerLink?.let { act.trailer(d.card, it) }
+                DetailAct.SAVE -> s.toggleSaved(d.card)
                 DetailAct.HIDE -> { val next = s.after(d.card); s.detail = null; s.finishBy = null; s.hide(d.card, next) }
                 DetailAct.LIKED, DetailAct.DISLIKED -> {
                     val next = s.after(d.card); s.detail = null; s.finishBy = null
@@ -167,7 +171,9 @@ fun DetailLayer(s: HomeState, act: Actions) {
         val logo by produceState<ImageBitmap?>(null, p.info.logo) { value = p.info.logo?.let { act.logo(it) } }
         val rise = remember(p.card.key) { Animatable(0f) }
         LaunchedEffect(p.card.key) { rise.animateTo(1f, tween(RISE_MS, easing = FastOutSlowInEasing)) }
-        DetailPage(p, art, s.playbackLabel(p.card), s.wx?.sun ?: Sky.DEFAULT_SUN, rise.value, lift = s.live?.lift ?: 0f, logo = logo)
+        DetailPage(p, art, s.playbackLabel(p.card), s.wx?.sun ?: Sky.DEFAULT_SUN, rise.value, lift = s.live?.lift ?: 0f, logo = logo,
+            saved = p.card.hideId in s.saved,
+            timing = s.newEpisode(p.card)?.first?.let { n -> s.episodeTiming(p.card, System.currentTimeMillis())?.let { "$n · $it if you start now" } })
     }
 }
 
@@ -343,7 +349,7 @@ private fun windowsOf(p: Places.Land, hz: Float, lit: Float): List<Path?> = List
 @Composable
 fun DetailPage(
     d: Detail, art: ImageBitmap?, action: String, sun: Sun = Sky.DEFAULT_SUN, rise: Float = 1f, minute: Float? = null, lift: Float = 0f,
-    logo: ImageBitmap? = null,
+    logo: ImageBitmap? = null, saved: Boolean = false, timing: String? = null,
 ) {
     val z = LocalDz.current
     val i = d.info
@@ -369,7 +375,12 @@ fun DetailPage(
 
         // Where the home screen has it, to the pixel, so opening the page moves nothing you were reading.
         Column(Modifier.offset(z.d(72), z.d(176))) {
-            Box(Modifier.height(z.d(20))) { if (c.label.isNotEmpty()) T(c.label.uppercase(), 14f, 600, .7f, .16f) }
+            val label = when {
+                saved -> if (c.saved) c.label else "Saved"
+                c.saved -> ""
+                else -> c.label
+            }
+            Box(Modifier.height(z.d(20))) { if (label.isNotEmpty()) T(label.uppercase(), 14f, 600, .7f, .16f) }
             Box(Modifier.height(z.d(116)).widthIn(max = z.d(1130)), contentAlignment = Alignment.CenterStart) {
                 // The title's own lettering once it's read, faded in over the name set in type.
                 Crossfade(logo, animationSpec = tween(320), label = "logo") { l ->
@@ -394,7 +405,7 @@ fun DetailPage(
                 // Partway through a show, the card already knows where you are and when this episode ends.
                 val going = c.meta.takeIf { c.continuing && it.isNotEmpty() }
                     ?.let { m -> listOf(m, c.sub.substringBefore(" · ")).filter { it.isNotEmpty() }.joinToString(" · ") }
-                (going ?: Details.tonight(i, System.currentTimeMillis()))?.let {
+                (going ?: timing ?: Details.tonight(i, System.currentTimeMillis()))?.let {
                     Spacer(Modifier.height(z.d(16)))
                     T(it, 20f, 500, color = WARM)
                 }
@@ -419,27 +430,63 @@ fun DetailPage(
                     when (act) {
                         DetailAct.PLAY -> action
                         DetailAct.TRAILER -> "Trailer"
+                        DetailAct.SAVE -> if (saved) "Unsave" else SAVE_LABEL
                         DetailAct.LIKED -> MenuAct.LIKED.label
                         DetailAct.DISLIKED -> MenuAct.DISLIKED.label
                         DetailAct.HIDE -> if (d.card.hideId?.startsWith("title:") == true) MenuAct.NOT_INTERESTED.label else "Hide this"
                     },
-                    n == d.index,
+                    n == d.index, compact = d.acts.size >= 6,
+                    bookmark = saved.takeIf { act == DetailAct.SAVE },
+                    widest = SAVE_LABEL.takeIf { act == DetailAct.SAVE },
                 )
             }
         }
     }
 }
 
+private const val SAVE_LABEL = "Save for later"
+
 @Composable
-private fun ActTile(label: String, picked: Boolean) {
+private fun ActTile(label: String, picked: Boolean, compact: Boolean, bookmark: Boolean?, widest: String? = null) {
     val z = LocalDz.current
     // The picked tile turns white and stays its size, so the bar's edges stay even around it.
+    val ink = if (picked) Color(0xFF0B0E15) else Color.White
     Box(
         Modifier
             .background(if (picked) Color.White else Color.White.copy(alpha = .09f), RoundedCornerShape(z.d(14)))
-            .height(z.d(56)).padding(horizontal = z.d(28)),
+            .height(z.d(56)).padding(horizontal = z.d(if (compact) 16 else 24)),
         contentAlignment = Alignment.Center,
     ) {
-        T(label, 21f, 600, color = if (picked) Color(0xFF0B0E15) else Color.White)
+        // Saving swaps the label. The tile keeps the longer one's width, so the tiles beside it stay put.
+        if (widest != null && widest != label) {
+            ActLabel(widest, compact, ink, bookmark, picked, Modifier.alpha(0f).clearAndSetSemantics { })
+        }
+        ActLabel(label, compact, ink, bookmark, picked)
+    }
+}
+
+@Composable
+private fun ActLabel(label: String, compact: Boolean, ink: Color, bookmark: Boolean?, picked: Boolean, modifier: Modifier = Modifier) {
+    val z = LocalDz.current
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(z.d(10))) {
+        if (bookmark != null) Bookmark(if (bookmark && !picked) WARM else ink, bookmark)
+        T(label, if (compact) 20f else 21f, 600, color = ink)
+    }
+}
+
+@Composable
+internal fun Bookmark(ink: Color, filled: Boolean) {
+    val z = LocalDz.current
+    Canvas(Modifier.size(z.d(14), z.d(19))) {
+        val flag = Path().apply {
+            lineTo(size.width, 0f)
+            lineTo(size.width, size.height)
+            lineTo(size.width / 2, size.height * .76f)
+            lineTo(0f, size.height)
+            close()
+        }
+        drawPath(flag, ink, style = androidx.compose.ui.graphics.drawscope.Stroke(z.px(2),
+            join = androidx.compose.ui.graphics.StrokeJoin.Round))
+        if (filled) drawPath(flag, ink)
     }
 }

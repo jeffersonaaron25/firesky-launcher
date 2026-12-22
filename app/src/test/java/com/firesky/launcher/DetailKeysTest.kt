@@ -88,18 +88,69 @@ class DetailKeysTest {
         assertTrue("$label isn't on the bottom bar: $action", action.top > screen.height * .75f && action.bottom < screen.height)
     }
 
+    @Test fun saveFromInfoSurvivesRotationAndCanBeUndoneFromMore() {
+        toTitle(2)
+        press(Key.Enter); settle()
+        expectPageAction("Save for later")
+        press(Key.DirectionRight)
+        press(Key.Enter); settle()
+        expectPageAction("Unsave")
+        assertTrue(opened.isEmpty())
+        press(Key.Back); settle()
+        assertEquals("t-title:t2", s.focusAt)
+
+        // Neither the catalogue nor the art cache has the saved title any more.
+        s.titles = s.titles.take(1)
+        s.thumbs.remove("t-title:t2")
+        s.home(); settle()
+        assertEquals(listOf("t-resume", "t-title:t1"), s.rows[1].map { it.key })
+        toTitle(2); settle()
+        assertEquals("t-title:t2", s.focusAt)
+        assertEquals("Saved", s.rows[1].last().label)
+        press(Key.Enter); settle()
+        expectPageAction("Unsave")
+        press(Key.DirectionRight)
+        press(Key.Enter); settle()
+        expectPageAction("Save for later")
+        press(Key.Back); settle()
+        assertTrue(s.tonight().none { it.title == "Show 2" })
+        assertTrue(s.hiddenCards.isEmpty() && s.saidCards.isEmpty() && opened.isEmpty())
+    }
+
+    @Test fun saveDoesNotPlayOrLoseThePageWhenATrailerArrives() {
+        toTitle(3)
+        press(Key.Enter); settle()
+        press(Key.DirectionRight)
+        s.details += "title:t3" to info(3, "third")
+        settle()
+        press(Key.Enter); settle()
+        expectPageAction("Unsave")
+        assertTrue(trailers.isEmpty() && opened.isEmpty())
+        press(Key.MediaPlayPause)
+        assertEquals(listOf("t-title:t3"), opened)
+        val restored = HomeState().apply {
+            load(RuntimeEnvironment.getApplication())
+            apps = s.apps
+        }
+        val saved = restored.tonight().single()
+        assertEquals("Show 3", saved.title)
+        assertEquals("https://www.netflix.com/title/3", restored.playback(saved).link)
+        restored.hide(saved, null)
+        assertTrue(restored.tonight().isEmpty())
+    }
+
     @Test fun okOnATitleOpensItsPage() {
         toTitle(1)
         assertEquals("t-title:t1", s.current)
         press(Key.DirectionCenter); settle()
         assertEquals("Show 1", s.detail!!.info.title)
-        assertEquals(listOf(DetailAct.PLAY, DetailAct.TRAILER, DetailAct.LIKED, DetailAct.DISLIKED, DetailAct.HIDE), s.detail!!.acts)
+        assertEquals(listOf(DetailAct.PLAY, DetailAct.TRAILER, DetailAct.SAVE, DetailAct.LIKED, DetailAct.DISLIKED, DetailAct.HIDE), s.detail!!.acts)
         assertTrue(opened.isEmpty())
         rule.onAllNodesWithText("What Show 1 is about.").assertCountEquals(1)
         // This link is to the title, so we can say where it opens but can't promise playback.
         expectPageAction("View on Netflix")
         assertFalse(s.plain)
-        // All five buttons fit across the screen, the last included.
+        // All six buttons fit across the screen, the last included.
         val screen = rule.onRoot().fetchSemanticsNode().size.width
         val last = rule.onAllNodesWithText("Not interested").fetchSemanticsNodes().single().boundsInRoot
         assertTrue("Not interested ends at ${last.right} of $screen", last.right <= screen)
@@ -293,7 +344,7 @@ class DetailKeysTest {
         press(Key.DirectionLeft)
         assertEquals(0, s.detail!!.index)
         repeat(7) { press(Key.DirectionRight) }
-        assertEquals(4, s.detail!!.index)
+        assertEquals(5, s.detail!!.index)
         // The arrows are the page's while it's open: the card under it hasn't changed.
         assertEquals("t-title:t1", s.current)
     }
@@ -301,7 +352,7 @@ class DetailKeysTest {
     @Test fun aTitleWithNoTrailerHasNoTrailerButton() {
         toTitle(2)
         press(Key.DirectionCenter); settle()
-        assertEquals(listOf(DetailAct.PLAY, DetailAct.LIKED, DetailAct.DISLIKED, DetailAct.HIDE), s.detail!!.acts)
+        assertEquals(listOf(DetailAct.PLAY, DetailAct.SAVE, DetailAct.LIKED, DetailAct.DISLIKED, DetailAct.HIDE), s.detail!!.acts)
         rule.onAllNodesWithText("Trailer").assertCountEquals(0)
     }
 
@@ -310,13 +361,13 @@ class DetailKeysTest {
         settle()
         toTitle(1)
         press(Key.DirectionCenter); settle()
-        assertEquals(listOf(DetailAct.PLAY, DetailAct.LIKED, DetailAct.DISLIKED, DetailAct.HIDE), s.detail!!.acts)
+        assertEquals(listOf(DetailAct.PLAY, DetailAct.SAVE, DetailAct.LIKED, DetailAct.DISLIKED, DetailAct.HIDE), s.detail!!.acts)
     }
 
     @Test fun hidingFromThePageTakesTheCardAway() {
         toTitle(1)
         press(Key.DirectionCenter); settle()
-        repeat(2) { press(Key.DirectionRight) }
+        repeat(3) { press(Key.DirectionRight) }
         press(Key.DirectionCenter); settle()
         assertNull(s.detail)
         assertTrue(s.tonight().none { it.key == "t-title:t1" })
@@ -355,7 +406,7 @@ class DetailKeysTest {
         assertTrue(opened.isEmpty())
         assertEquals("Show 3", s.detail?.info?.title)
         expectPageAction("View on Netflix")
-        press(Key.DirectionRight)
+        repeat(2) { press(Key.DirectionRight) }
         s.details = s.details + ("title:t3" to info(3, "third"))
         settle()
         rule.onAllNodesWithText("What Show 3 is about.").assertCountEquals(1)

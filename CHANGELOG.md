@@ -9,6 +9,14 @@ put on a TV between releases (1.2.1, 1.2.2), which the next release always repla
 Before tagging a release, rename **Unreleased** to its version and date, like `## 1.2.0 - 2026-11-20`.
 The release workflow publishes that section as the release notes, and stops if it has none.
 
+## 1.13.0 - 2026-12-22
+
+- Save a film or show for later from its info page
+- Find saved films that fit your evening in Finish by
+- Preview new episodes without seeing the plot or a scene
+- See a new episode's own length on Home and its info page
+- Reach more suggestions with Right just after FireSky starts
+
 ## 1.12.0 - 2026-12-21
 
 - Press OK for info and Play/Pause to watch a title

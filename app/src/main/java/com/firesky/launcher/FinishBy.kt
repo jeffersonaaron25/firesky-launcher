@@ -27,8 +27,8 @@ internal class Choice(val card: Card, val ms: Long, val episode: String? = null)
  * suggestions beyond the short row. No catalogue requests, artwork loads or disk reads on a press. */
 internal fun HomeState.choices(): List<Choice> {
     val resting = Passed.resting()
-    return tonight(limit = MAX_CHOICES).mapNotNull { c ->
-        if (c.pkg in hiddenApps || c.hideId in resting || c.title.isBlank()) return@mapNotNull null
+    return tonight(limit = MAX_CHOICES, savedFirst = true).mapNotNull { c ->
+        if (c.pkg in hiddenApps || (!c.saved && c.hideId in resting) || c.title.isBlank()) return@mapNotNull null
         var episode: String? = null
         val ms = when {
             c.kind == Kind.KODI -> {
@@ -43,15 +43,14 @@ internal fun HomeState.choices(): List<Choice> {
                 w.durationMs - w.progressMs
             }
             c.key.startsWith("t-new-") -> {
-                val show = shows.values.firstOrNull { c.key == "t-new-${it.id}" } ?: return@mapNotNull null
-                val e = show.last ?: return@mapNotNull null
-                episode = "S${e.season} E${e.episode}"
-                val runtime = e.minutes.takeIf { it > 0 } ?: show.runtimes[e.season]?.getOrNull(e.episode - 1)
-                (runtime ?: 0) * MINUTE
+                val (number, minutes) = newEpisode(c) ?: return@mapNotNull null
+                episode = number
+                minutes * MINUTE
             }
             c.kind == Kind.TITLE -> {
-                val info = details[c.hideId]?.takeIf { it.movie } ?: return@mapNotNull null
-                info.minutes * MINUTE
+                if (c.hideId?.startsWith("title:m") != true) return@mapNotNull null
+                val minutes = details[c.hideId]?.minutes?.takeIf { it > 0 } ?: saved[c.hideId]?.minutes
+                (minutes ?: 0) * MINUTE
             }
             else -> return@mapNotNull null
         }

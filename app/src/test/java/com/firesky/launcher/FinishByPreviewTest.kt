@@ -21,6 +21,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -40,7 +41,10 @@ class FinishByPreviewTest {
     private val act = object : Actions {
         override fun open(c: Card) = error("Unexpected launch")
         override fun amazonHome() {}
-        override suspend fun art(c: Card) = error("The preview must use the card thumbnail")
+        override suspend fun art(c: Card): androidx.compose.ui.graphics.ImageBitmap? {
+            check(s.detail?.card == c) { "The preview must use the card thumbnail" }
+            return null
+        }
         override suspend fun logo(path: String, cachedOnly: Boolean) = picture(android.graphics.Color.WHITE).also {
             assertTrue("Browsing must not download lettering", cachedOnly)
             logos += path
@@ -151,7 +155,71 @@ class FinishByPreviewTest {
         rule.onAllNodesWithContentDescription("Second").assertCountEquals(0)
     }
 
-    @Test fun aNewEpisodeCanUseTheShowsArtAndSynopsisWithoutChangingItsRuntime() {
+    @Config(qualifiers = "w1280dp-h720dp-land-xhdpi")
+    @Test fun theBookmarkAndAllSixActionsFitAtTvDensity() {
+        val title = "The Long Quiet"
+        film(1, title, "A signal in the night draws two strangers to a lighthouse.")
+        s.apps = listOf(AppEntry("service", "Amazon Prime Video", Intent(), null, null, Color.Gray),
+            AppEntry(YOUTUBE, "YouTube", Intent(), null, null, Color.Gray))
+        s.details = mapOf("title:m1" to Details.Info("title:m1", title, "An old lighthouse picks up a signal.",
+            "2026", "PG", "1 h 45 min", listOf("Drama", "Mystery"), 8.2, 900, emptyList(), "", "clip", 105))
+        rule.mainClock.autoAdvance = false
+        rule.setContent { Home(s, act) }
+        rule.mainClock.advanceTimeBy(800)
+        press(Key.Enter)
+        rule.mainClock.advanceTimeBy(1000)
+        val last = text("Not interested").fetchSemanticsNodes().single().boundsInRoot
+        val pixels = rule.onRoot().captureToImage()
+        val scale = pixels.width / 1280f
+        assertTrue("Last action cut off: $last", last.width > 115 * scale && last.right < pixels.width - 28 * scale)
+        press(Key.DirectionRight)
+        press(Key.DirectionRight)
+        press(Key.Enter)
+        // Saving changes the label, not the tile's width, so the tiles after it stay where they were.
+        assertEquals(last.left, text("Not interested").fetchSemanticsNodes().single().boundsInRoot.left, 1f)
+        val label = text("Unsave").fetchSemanticsNodes().single().boundsInRoot
+        val saved = rule.onRoot().captureToImage().toPixelMap()
+        val x = (label.left - 17 * scale).toInt()
+        val y = label.center.y.toInt()
+        assertTrue("Ink inside bookmark", saved[x, y].red < .25f)
+        assertTrue("White tile above bookmark", saved[x, y - (14 * scale).toInt()].red > .9f)
+    }
+
+    @Test fun savedFilmsKeepTheirTimeOfflineAndComeBeforeOtherPicksButAfterContinue() {
+        val ctx = RuntimeEnvironment.getApplication()
+        s.load(ctx)
+        film(1, "First", "Not saved.")
+        film(2, "Second", "Save me.")
+        show()
+        press(Key.DirectionDown)
+        press(Key.Enter)
+        press(Key.DirectionRight)
+        press(Key.Enter)
+        press(Key.Back)
+        assertEquals("Second", s.finishBy?.selected?.card?.title)
+        text("Saved").assertCountEquals(1)
+        press(Key.Back)
+        val restored = HomeState().apply { load(ctx); apps = s.apps }
+        val only = restored.choices().single()
+        assertEquals("Second", only.card.title)
+        assertTrue(only.fits(0, 23 * 60_000L))
+        assertTrue(!only.fits(1, 23 * 60_000L))
+        restored.titles = s.titles
+        restored.thumbs.putAll(s.thumbs)
+        restored.details = s.details
+        restored.watching = listOf(Watching.Item("service", "abc", "Harbour", 2, 4, null, "resume",
+            Long.MAX_VALUE, "page", 60_000, 600_000, System.currentTimeMillis()))
+        assertEquals(listOf("Harbour", "Second", "First"), restored.choices().map { it.card.title })
+        restored.notTonight(only.card)
+        assertEquals(listOf("Harbour", "First"), restored.choices().map { it.card.title })
+        restored.undoTonight()
+        assertEquals("Second", restored.choices()[1].card.title)
+        restored.hiddenApps = setOf("service")
+        assertTrue(restored.choices().isEmpty())
+        assertTrue(restored.tonight().none { it.title == "Second" })
+    }
+
+    @Test fun aNewEpisodeKeepsItsOwnRuntimeWithoutRevealingPicturesOrPlot() {
         val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
         s.watching = listOf(Watching.Item("service", "abc", "Harbour", 2, 4, null, "resume",
             Long.MAX_VALUE, "page", 60_000, 600_000, System.currentTimeMillis()))
@@ -163,9 +231,35 @@ class FinishByPreviewTest {
         text("A town").assertCountEquals(1)
         press(Key.DirectionDown)
         text("S2 E5").assertCountEquals(1)
+        val card = text("S2 E5").fetchSemanticsNodes().single().boundsInRoot
+        assertTrue("Episode number belongs on the illustrated card", card.left > 805 && card.right < 1215)
         text("27 min  ·  Ends around").assertCountEquals(1)
+        text("A town").assertCountEquals(0)
+        text("Drama").assertCountEquals(1)
+        assertTrue(thumbnail().green < .9f)
+        press(Key.DirectionUp)
         text("A town").assertCountEquals(1)
         assertTrue(thumbnail().green > .9f)
+    }
+
+    @Test fun aNewEpisodeIsTimedByItsOwnLengthOnHomeAndOnItsPage() {
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        s.watching = listOf(Watching.Item("service", "abc", "Harbour", 2, 4, null, "resume",
+            Long.MAX_VALUE, "page", 60_000, 600_000, System.currentTimeMillis()))
+        s.shows = mapOf("Harbour" to Shows.Info(42, emptyMap(), null, Shows.Ep(2, 5, today, 27)))
+        // The show's episodes usually run 20 minutes. This one runs 27.
+        s.details = mapOf("title:t42" to info("title:t42", "Harbour", "A town by the sea."))
+        rule.mainClock.autoAdvance = false
+        rule.setContent { Home(s, act) }
+        rule.mainClock.advanceTimeBy(700)
+        press(Key.DirectionRight)
+        text("S2 E5 · out today · 27 min · ends").assertCountEquals(1)
+        text("per episode").assertCountEquals(0)
+        press(Key.DirectionCenter)
+        rule.mainClock.advanceTimeBy(700)
+        text("S2 E5 · 27 min · ends").assertCountEquals(1)
+        text("if you start now").assertCountEquals(1)
+        text("Episodes about").assertCountEquals(0)
     }
 
     @Test fun missingSeriesInfoKeepsTheEpisodeAndItsTimeWithoutBorrowingOtherTitles() {

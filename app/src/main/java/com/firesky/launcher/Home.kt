@@ -224,7 +224,10 @@ private fun handleKey(s: HomeState, act: Actions, e: KeyEvent, fm: FocusManager)
     s.lastInput = SystemClock.uptimeMillis()
     // A quick Right, OK can arrive together when Home replays the remote. Don't open the old card.
     s.reveal?.let {
-        if (it.fresh()) {
+        // Go by when the press was made. Laying out the opened row can hold up the main thread for
+        // half a second just after FireSky starts, so even the release of the Right that opened
+        // it can be handled late. Counted as late, it would cancel the move to the pick.
+        if (it.fresh(e.nativeKeyEvent.eventTime)) {
             it.presses.add(android.view.KeyEvent(e.nativeKeyEvent))
             return true
         }
@@ -349,17 +352,21 @@ private fun handleKey(s: HomeState, act: Actions, e: KeyEvent, fm: FocusManager)
     }
     // The dock and the row stop at their ends. Past the last tile, focus would jump to whatever lies
     // that way, such as a card waiting off screen above the dock.
+    var neighbour: String? = null
     if ((dir == FocusDirection.Left || dir == FocusDirection.Right) && !s.allApps) {
-        val row = s.rows.firstOrNull { r -> r.any { it.key == s.current } }
-        val i = row?.indexOfFirst { it.key == s.current } ?: -1
-        if (row != null && i == (if (dir == FocusDirection.Right) row.lastIndex else 0)) {
+        val dock = s.rows.firstOrNull()
+        val dockIndex = dock?.indexOfFirst { it.key == s.current } ?: -1
+        val row = if (dockIndex >= 0) dock else s.rows.getOrNull(1)
+        val i = if (dockIndex >= 0) dockIndex else row?.indexOfFirst { it.key == s.current } ?: -1
+        // The dock is in visual order. A held arrow doesn't need a spatial search of the
+        // entire focus tree on every repeat. Keep Compose's search as a fallback.
+        if (dockIndex >= 0) neighbour = dock?.getOrNull(i + if (dir == FocusDirection.Left) -1 else 1)?.key
+        if (row != null && i >= 0 && i == (if (dir == FocusDirection.Right) row.lastIndex else 0)) {
             if (e.type == KeyEventType.KeyDown) {
                 // Right goes straight to the next pick. The hint itself is never a focus stop.
                 val next = s.nextPick
                 if (dir == FocusDirection.Right && row === s.rows.getOrNull(1) && next != null) {
-                    s.moved = true
-                    s.browsing = true
-                    s.reveal = HomeState.Reveal(next)
+                    s.more(next)
                     Sfx.move(i + 5)
                 } else Sfx.edge()
             }
@@ -368,8 +375,8 @@ private fun handleKey(s: HomeState, act: Actions, e: KeyEvent, fm: FocusManager)
     }
     if (e.type == KeyEventType.KeyDown) {
         Sfx.armed = true
-        val back = if (dir == FocusDirection.Up || dir == FocusDirection.Down) s.backTo(dir == FocusDirection.Up) else null
-        val moved = back?.let(s.focusNow) == true || fm.moveFocus(dir)
+        val target = if (dir == FocusDirection.Up || dir == FocusDirection.Down) s.backTo(dir == FocusDirection.Up) else neighbour
+        val moved = target?.let(s.focusNow) == true || fm.moveFocus(dir)
         Sfx.armed = false
         if (moved) s.moved = true else Sfx.edge()
     }
@@ -490,7 +497,7 @@ private class Going(val card: Card, val slot: Int, val thumb: ImageBitmap?)
 
 /** What the row showed last, and what has just left it. Kept outside of state: it only follows the row. */
 private class ShelfMemory {
-    var browsing = false
+    var browseCount = 0
     var last: List<String>? = null
     var cards: List<Card> = emptyList()
     val going = LinkedHashMap<String, Going>()
@@ -506,7 +513,7 @@ private class ShelfMemory {
  */
 @Composable
 private fun Shelf(
-    cards: List<Card>, extra: Int, loading: Boolean, browsing: Boolean, more: Boolean, thumbOf: (String) -> ImageBitmap?, modifier: Modifier,
+    cards: List<Card>, extra: Int, loading: Boolean, browseCount: Int, more: Boolean, thumbOf: (String) -> ImageBitmap?, modifier: Modifier,
     card: @Composable (Card, Int, Modifier) -> Unit,
     ghost: @Composable (Card, ImageBitmap?) -> Unit,
     placeholder: @Composable (Int) -> Unit,
@@ -518,8 +525,8 @@ private fun Shelf(
     if (gone < 0) return
     val keys = cards.map { it.key }
     // A deliberate press should reveal the next card immediately, without the stagger for new art.
-    val before = mem.last.takeIf { browsing == mem.browsing }
-    mem.browsing = browsing
+    val before = mem.last.takeIf { browseCount == mem.browseCount }
+    mem.browseCount = browseCount
     // New to the row since it was last drawn, in order: these come in, one after another.
     val arriving = if (before == null || loading) emptyList() else keys.filter { it !in before }
     if (before != keys) {
@@ -646,7 +653,7 @@ private fun Screen(s: HomeState, act: Actions) {
     // The two rows are worked out again only when something they show has changed, or time has
     // moved on, and drawn again only if that made a difference: not on every press of the remote.
     val full by remember { derivedStateOf { tick.value; s.backTick; s.tonight() } }
-    val tonight by remember { derivedStateOf { if (s.browsing) full else full.atHome() } }
+    val tonight by remember { derivedStateOf { if (s.browsing) full.take(s.browseCount) else full.atHome() } }
     val more = full.size > tonight.size
     val dock by remember { derivedStateOf { tick.value; s.backTick; s.dock() } }
     val motion = remember(s.settingsTick) { Prefs.motion }
@@ -847,7 +854,7 @@ private fun Screen(s: HomeState, act: Actions) {
         if (tonight.isNotEmpty() || s.loading) {
             val extra = if (sweep != null && !more) (s.expectCards - tonight.size).coerceAtLeast(0) else 0
             Shelf(
-                tonight, extra, s.loading, s.browsing, more, { s.thumbs[it] },
+                tonight, extra, s.loading, s.browseCount, more, { s.thumbs[it] },
                 behind
                     .offset(z.d(ROW_X), z.d(424))
                     .wrapContentWidth(Alignment.Start, unbounded = true)
@@ -1062,7 +1069,9 @@ private fun Hero(hero: State<Card?>, s: HomeState, now: Long, motion: Boolean) {
                 }
                 Box(Modifier.height(z.d(108)).widthIn(max = z.d(1130)), contentAlignment = Alignment.CenterStart) { T(card.title, 72f, 600, spacing = -.03f) }
                 // Only for titles you haven't started: a show you're midway through has its own time left.
-                val timing = card.takeIf { it.kind == Kind.TITLE }?.let(s::detailKey)?.let { s.details[it] }?.let { Details.onHome(it, now) }
+                // A new episode has a length of its own, as Finish by and its page say.
+                val timing = s.episodeTiming(card, now)
+                    ?: card.takeIf { it.kind == Kind.TITLE }?.let(s::infoFor)?.let { Details.onHome(it, now) }
                 // The service is already named above. Keep the space below for viewing time.
                 val meta = when {
                     timing == null -> card.meta
@@ -1319,6 +1328,11 @@ private fun Tile(
                 .background(bgFor(c, app)),
         ) {
             TileContent(c, app, h, thumb)
+            if (c.saved) Box(Modifier.align(Alignment.TopStart).padding(z.d(8))
+                .background(Color(0xDA0B0E15), RoundedCornerShape(z.d(8))).padding(z.d(8))
+                .semantics { contentDescription = "Saved" }) {
+                Bookmark(Color(0xFFFFD497), true)
+            }
             c.progress?.let { p ->
                 Box(
                     Modifier
@@ -1353,6 +1367,17 @@ private fun bgFor(c: Card, app: AppEntry?): Brush = when (c.kind) {
 @Composable
 private fun TileContent(c: Card, app: AppEntry?, h: Float, thumb: ImageBitmap? = null) {
     val z = LocalDz.current
+    if (c.unstartedEpisode || (c.saved && thumb == null)) {
+        // Even without a picture these must be distinct from a plain app tile.
+        val sky = if (c.unstartedEpisode) Modifier.episodeSky() else
+            Modifier.background(Brush.linearGradient(listOf(lerp(c.hue, Color(0xFF263659), .55f), Color(0xFF101322))))
+        Column(Modifier.fillMaxSize().then(sky)
+            .padding(horizontal = z.d(14), vertical = z.d(12)), verticalArrangement = Arrangement.Bottom) {
+            if (c.unstartedEpisode) T(c.meta.substringBefore(" · "), 16f, 500, .85f)
+            T(c.title, 20f, 600, lines = 2)
+        }
+        return
+    }
     if (thumb != null) {
         Box(Modifier.fillMaxSize()) {
             Image(thumb, c.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)

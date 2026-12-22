@@ -1005,6 +1005,32 @@ class HomeScreenTest {
         assertEquals(listOf("t-resume"), opened)
     }
 
+    @Test fun moreRevealsLongSavedListsInBatchesWithoutLosingTheNextPress() {
+        val pkg = s.apps.first().pkg
+        val ids = (1..25).map { "title:m$it" }
+        ids.forEach { id -> s.toggleSaved(Card("t-$id", Kind.TITLE, pkg, "New", id, "", Color.Blue, hideId = id)) }
+        settle()
+        assertEquals("t-resume", s.focusAt)
+        press(Key.DirectionRight)
+        assertEquals("t-title:m25", s.focusAt)
+        press(Key.DirectionRight)
+        val firstBatch = s.rows[1].size
+        assertTrue(firstBatch in 3..12)
+        assertEquals("t-title:m24", s.focusAt)
+        for (n in 23 downTo 1) {
+            press(Key.DirectionRight)
+            assertEquals("t-title:m$n", s.focusAt)
+        }
+        press(Key.Enter)
+        assertEquals("title:m1", s.detail?.card?.hideId)
+        press(Key.Back)
+        press(Key.Back); settle()
+        assertEquals("t-title:m25", s.focusAt)
+        assertEquals(2, s.rows[1].size)
+        press(Key.DirectionRight)
+        assertEquals(firstBatch, s.rows[1].size)
+    }
+
     @Test fun eightCardsAndTheRowSlidesToTheOneYouPick() {
         suggestions()
         val row = s.tonight()
