@@ -939,6 +939,7 @@ private fun Follow(
         val id = when (c.kind) {
             Kind.WEATHER -> null
             Kind.PS5 -> "ps5"
+            Kind.HDMI -> "hdmi-${c.port}"
             Kind.SETTINGS -> "settings"
             Kind.ALL -> "all"
             else -> c.pkg
@@ -1375,7 +1376,7 @@ internal fun TileOutline(shape: RoundedCornerShape, moving: Boolean = false) {
 }
 
 private fun bgFor(c: Card, app: AppEntry?): Brush = when (c.kind) {
-    Kind.PS5 -> Brush.linearGradient(listOf(Color(0xFF0D3A8F), Color(0xFF00266B)))
+    Kind.PS5, Kind.HDMI -> Brush.linearGradient(listOf(Color(0xFF0D3A8F), Color(0xFF00266B)))
     Kind.SETTINGS, Kind.ALL -> SolidColor(Color.Transparent)
     Kind.SETUP, Kind.UPDATE -> Brush.linearGradient(listOf(Color(0xFF2B5C93), Color(0xFF16324F)))
     else -> SolidColor(if (app?.banner != null) Color.Black else lerp(app?.hue ?: Color.DarkGray, Color.Black, .45f))
@@ -1418,9 +1419,13 @@ private fun TileContent(c: Card, app: AppEntry?, h: Float, thumb: ImageBitmap? =
         return
     }
     when (c.kind) {
-        Kind.PS5 -> Box(Modifier.fillMaxSize()) {
-            Box(Modifier.align(Alignment.Center)) { T("PS5", h * .34f, 800, spacing = .02f) }
-            Box(
+        Kind.PS5, Kind.HDMI -> Box(Modifier.fillMaxSize()) {
+            Box(Modifier.align(Alignment.Center).padding(horizontal = z.d(h * .14f))) {
+                val model = if (c.kind == Kind.PS5) Hdmi.modelOf(c.title) else null
+                if (model != null) T(model, h * .34f, 800, spacing = .02f)
+                else T(c.title, h * (if (c.title.length <= 8) .28f else .20f), 700, lines = 2)
+            }
+            if (c.on != null) Box(
                 Modifier
                     .align(Alignment.TopEnd)
                     .padding(top = z.d(h * .11f), end = z.d(h * .14f))

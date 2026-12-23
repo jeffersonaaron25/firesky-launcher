@@ -1266,4 +1266,13 @@ class HomeScreenTest {
         press(Key.Back)
         assertTrue(opened.isEmpty())
     }
+
+    @Test fun okOnANamedHdmiTileOpensThatInput() {
+        s.hdmi = Hdmi.preview("3:Xbox")
+        s.focus("d-hdmi-3")
+        settle()
+        assertEquals("d-hdmi-3", s.focusAt)
+        press(Key.DirectionCenter)
+        assertEquals(listOf("d-hdmi-3"), opened)
+    }
 }

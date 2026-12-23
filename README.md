@@ -57,7 +57,7 @@ No ads, no sponsored rows, no account. It learns your habits on the TV and keeps
 - **Weather:** now, the next 12 hours and the week, with a heads-up when rain is coming. Also wind and gusts, humidity, UV, air quality, the length of the day (or the moon's phase at night), and what's worth looking for in tonight's sky: planets, the space station, meteors, the northern lights. Select the temperature in the top corner. No API key needed.
 - **Your dock, your order.** Choose the apps and their order. The glass dock scrolls to keep the selected app in view. A white outline follows the remote and turns gold when you’re moving a tile. Amazon's built-in extras stay out of the way.
 - **Instant Home.** Press Home or wake with the remote to see FireSky. When the TV identifies a console, cast or voice app launch as the source, it gets the screen straight away.
-- **PlayStation tile**, only when one is plugged in, that shows whether the console is on and switches to its input (TVs with Fire TV built in). Hold OK on it to turn it off.
+- **HDMI tiles.** On a TV with Fire TV built in, press **OK** to switch to a named HDMI-CEC source such as an Xbox, Switch, PlayStation, cable box or Blu-ray player. FireSky shows one tile per port and skips audio systems. On and Standby appear only when a PlayStation reports its state. Hold **OK** to move or hide a tile. Reset the dock to restore hidden inputs, or turn the PlayStation tile back on in FireSky settings.
 - **While you watch** — hold **≡** in any app for the time, the weather and your apps. Move along the dock to see more apps. If the current player isn't pinned, **Return** is selected so OK just closes the overlay. A clock shows when you pause, and a quiet note when the space station is about to pass over or rain is near.
 - **Morning and evening brief.** The first time you wake to FireSky each day and again after sunset, see the date, the weather, the light and tonight's sky. OK takes the action shown on the button, the same pick that leads Home. It favours your usual app at this hour, then your most recent unfinished title. When a service only offers its title page or app, the button says so. Any other key takes you to Home.
 - **Idle mode:** after three minutes untouched, the time and date appear above the landscape. One press brings back the same selection. You might catch lightning in a thunderstorm, a hot-air balloon on a calm morning, birds at dusk, a kite on a windy afternoon, a sailboat on the water, a lit train across the plains at night or fireworks at New Year.
@@ -98,7 +98,7 @@ No ads, no sponsored rows, no account. It learns your habits on the TV and keeps
 | Vega OS devices, such as the Fire TV Stick 4K Select | ❌ Can't run Android apps |
 | Google TV and other Android TV devices | ❌ Not yet: Home button handling is specific to Fire OS |
 
-Switching HDMI inputs (the PlayStation tile) needs a TV with Fire TV built in.
+HDMI switching needs a TV with Fire TV built in. Sticks and cubes without HDMI inputs show no input tiles.
 
 ## Install
 

@@ -145,6 +145,7 @@ class MainActivity : ComponentActivity(), Actions {
             s.briefPress.clear()
             if (HomeKey.front) moveTaskToBack(true)
         }
+        registerReceiver(inputTrial, android.content.IntentFilter("com.firesky.launcher.HDMI"), android.Manifest.permission.DUMP, null)
         registerReceiver(briefTrial, android.content.IntentFilter("com.firesky.launcher.BRIEF"), android.Manifest.permission.DUMP, null)
         s.relearn = ::relearnSoon
         // Usually made already, so the dock is there in the very first frame.
@@ -200,7 +201,8 @@ class MainActivity : ComponentActivity(), Actions {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 while (true) {
-                    s.hdmi = withContext(Dispatchers.IO) { Hdmi.devices(this@MainActivity) }
+                    realInputs = withContext(Dispatchers.IO) { Hdmi.devices(this@MainActivity) }
+                    if (!previewInputs) s.hdmi = realInputs
                     delay(20_000)
                 }
             }
@@ -453,6 +455,7 @@ class MainActivity : ComponentActivity(), Actions {
         Music.changed = null
         Brief.wake = null
         Brief.cancelWake = null
+        unregisterReceiver(inputTrial)
         unregisterReceiver(briefTrial)
         Apps.changed = null
     }
@@ -681,6 +684,21 @@ class MainActivity : ComponentActivity(), Actions {
         }
     }
 
+    private var realInputs = Hdmi.Inputs()
+    private var previewInputs = false
+    private val inputTrial = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: android.content.Context, i: Intent) {
+            val list = i.getStringExtra("devices")
+            val absent = i.getBooleanExtra("absent", false)
+            previewInputs = absent || list != null
+            s.hdmi = when {
+                absent -> Hdmi.Inputs()
+                list != null -> Hdmi.preview(list)
+                else -> realInputs
+            }
+        }
+    }
+
     /** DUMP-only scenarios. No invented history, playback URLs or brief dates are written. */
     private val briefTrial = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: android.content.Context, i: Intent) {
@@ -749,7 +767,8 @@ class MainActivity : ComponentActivity(), Actions {
                 s.playback(c).open({ view(it, c.pkg) }, { launch(c.pkg) })
             }
             Kind.APP, Kind.USUAL -> leave(c) { launch(c.pkg) }
-            Kind.PS5 -> leave(c) { Input.switchTo(this, c.port) }
+            Kind.PS5, Kind.HDMI -> if (previewInputs) s.toast = "Test · " + c.label
+                else leave(c) { Input.switchTo(this, c.port) }
             Kind.SETTINGS -> if (!HomeKey.openSettings(this)) s.toast = "Couldn't open settings"
             Kind.ALL -> s.allApps = true
             Kind.WEATHER -> s.panel = true
