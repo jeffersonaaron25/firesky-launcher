@@ -139,6 +139,9 @@ class HomeState {
 
     var panel by mutableStateOf(false)
     /** The day's brief, while it's up in place of the cards on the first wake of the day. */
+    internal var briefVisible: ((Brief.Text) -> Unit)? = null
+    internal var choosing by mutableStateOf(true)
+    internal val briefPress = BriefPress()
     var brief by mutableStateOf<Brief.Text?>(null)
     /** A title's own page, when one is open. */
     var detail by mutableStateOf<Detail?>(null)
@@ -406,13 +409,19 @@ class HomeState {
         val going = listOfNotNull(kodiCard?.let { it to k.playedAt }, resumeCard?.let { it to r.savedAt }) +
             named.map { (w, c) -> c to w.watchedAt }
         val continuing = going.filter { it.first.hideId !in hiddenCards }
-        out += continuing.sortedByDescending { it.second }.map { it.first }
+        val recent = continuing.sortedByDescending { it.second }.map { it.first }
+        val habit = usual?.takeIf { it.pkg !in hiddenApps && it.pkg !in hidden && "usual:${it.pkg}" !in hiddenCards }
+        val usualCard = habit?.let { u -> app(u.pkg)?.let { a ->
+            Card("t-usual", Kind.USUAL, a.pkg, "Usually now", a.label, u.whenText, a.hue, hideId = "usual:${a.pkg}")
+        } }
+        val strong = usualCard?.takeIf { habit.strong }
+        val started = recent.filter { inProgress(it) }
+        val first = started.firstOrNull { it.pkg == strong?.pkg } ?: strong ?: started.firstOrNull()
+        if (first != null) out.add(0, first)
+        out += recent.filterNot { it === first || (it.key == "t-resume" && it.pkg == strong?.pkg) }
         out += fresh.distinctBy { it.key }
-        // A habitual app is a fallback when there's nothing to carry on with.
-        if (continuing.isEmpty()) usual?.takeIf { u -> going.none { it.first.pkg == u.pkg } }?.let { u ->
-            app(u.pkg)?.let { a ->
-                out += Card("t-usual", Kind.USUAL, a.pkg, "Usually now", a.label, u.whenText, a.hue, hideId = "usual:${a.pkg}")
-            }
+        if (strong == null && usualCard != null && continuing.isEmpty() && going.none { it.first.pkg == usualCard.pkg }) {
+            out += usualCard
         }
         val mine = out.filter { it.hideId == null || it.hideId !in hiddenCards }
         val room = (limit - mine.size).coerceAtLeast(0)
@@ -788,7 +797,7 @@ class HomeState {
     }
 
     /** Nothing is open over the home screen. */
-    val plain get() = !idle && !allApps && !panel && !quickGuide && detail == null && menu == null && moving == null && finishBy == null
+    val plain get() = brief == null && !idle && !allApps && !panel && !quickGuide && detail == null && menu == null && moving == null && finishBy == null
 
     /** The first card: where Home and waking put you. */
     fun first(): String? = (tonight().firstOrNull() ?: dock().firstOrNull())?.key
@@ -808,9 +817,10 @@ class HomeState {
     }
 
     fun idleDue(now: Long = SystemClock.uptimeMillis()) =
-        shown && !idle && !allApps && !panel && !quickGuide && detail == null && menu == null && moving == null && now - lastInput > IDLE_MS
+        shown && brief == null && !idle && !allApps && !panel && !quickGuide && detail == null && menu == null && moving == null && now - lastInput > IDLE_MS
 
     fun woke() {
+        briefPress.clear()
         home()
         wakeTick++
         live?.dawn()

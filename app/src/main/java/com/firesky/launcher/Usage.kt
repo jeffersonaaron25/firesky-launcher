@@ -16,7 +16,7 @@ import kotlin.math.max
 object Usage {
     private const val DAY = 86_400_000L
 
-    class Usual(val pkg: String, val whenText: String)
+    class Usual(val pkg: String, val whenText: String, val strong: Boolean = false)
 
     /** [approx]: really used at some point, but before the log begins, so the date isn't known. */
     class LastUse(val at: Long, val approx: Boolean = false)
@@ -111,18 +111,36 @@ object Usage {
 
     /**
      * The app you most often have open around this time, within an hour and a half of now, across
-     * the days the log covers. The same weekday counts fully, other days a third. Needs 45 minutes.
+     * the days the log covers. Count distinct days and minutes first. For weaker suggestions
+     * keep the original weekday weighting and 45-minute threshold.
      */
-    fun usual(h: History?, candidates: Set<String>): Usual? {
+    fun usual(h: History?, candidates: Set<String>, now: Long = System.currentTimeMillis()): Usual? {
         if (h == null) return null
-        val cal = Calendar.getInstance()
-        val now = cal.timeInMillis
+        val cal = Calendar.getInstance().apply { timeInMillis = now }
         val nowDow = cal.get(Calendar.DAY_OF_WEEK)
         val nowH = cal.get(Calendar.HOUR_OF_DAY) + cal.get(Calendar.MINUTE) / 60.0
+        val time = HashMap<String, Long>()
+        val days = HashMap<String, MutableSet<Long>>()
+        val zone = java.time.ZoneId.systemDefault()
+        val clock = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalTime()
         val score = HashMap<String, Double>()
         val sameDay = HashMap<String, Double>()
         for (s in h.sessions) {
             if (s.pkg !in candidates) continue
+            // Credit only the overlap with this local time of day. A window straddling
+            // midnight still counts once, and a long session can start before the window.
+            var day = java.time.Instant.ofEpochMilli(s.start).atZone(zone).toLocalDate().minusDays(1)
+            while (true) {
+                val center = day.atTime(clock).atZone(zone).toInstant().toEpochMilli()
+                val start = center - 90 * 60_000L
+                if (start >= s.end) break
+                val used = minOf(s.end, center + 90 * 60_000L) - maxOf(s.start, start)
+                if (used > 0) {
+                    time[s.pkg] = (time[s.pkg] ?: 0L) + used
+                    days.getOrPut(s.pkg) { HashSet() }.add(day.toEpochDay())
+                }
+                day = day.plusDays(1)
+            }
             val mins = ((s.end - s.start) / 60_000.0).coerceAtMost(240.0)
             if (mins < 2) continue
             cal.timeInMillis = s.start
@@ -134,11 +152,17 @@ object Usage {
             score[s.pkg] = (score[s.pkg] ?: 0.0) + mins * (if (same) 1.0 else .35)
             if (same) sameDay[s.pkg] = (sameDay[s.pkg] ?: 0.0) + mins
         }
-        val best = score.maxByOrNull { it.value } ?: return null
-        if (best.value < 45) return null
         val period = when (nowH.toInt()) {
             in 5..11 -> "mornings"; in 12..16 -> "afternoons"; in 17..21 -> "evenings"; else -> "nights"
         }
+        val top = time.maxByOrNull { it.value }
+        if (top != null && days.getValue(top.key).size >= 3 &&
+            time.all { (pkg, ms) -> pkg == top.key || top.value >= 2 * ms }) {
+            return Usual(top.key, "Most $period", strong = true)
+        }
+        // Keep the weekday-weighted fallback for less certain patterns.
+        val best = score.maxByOrNull { it.value } ?: return null
+        if (best.value < 45) return null
         val day = SimpleDateFormat("EEEE", Locale.getDefault()).format(Date(now))
         val text = if ((sameDay[best.key] ?: 0.0) >= best.value * .6) "$day $period" else "Most $period"
         return Usual(best.key, text)

@@ -116,18 +116,19 @@ class HomeScreenTest {
         press(Key.MediaPlayPause)
         rule.runOnIdle {
             s.back()
-            s.watching = listOf(episode(25))
+            s.watching = listOf(episode(25), Watching.Item("com.amazon.firebat", "newer", "Another show",
+                1, 1, null, null, 0, null, 60_000, 600_000, at + 1))
             s.resume = Resume.Info("com.amazon.firebat", 180_000, 800_000, at + 1)
         }
         settle()
-        assertEquals("t-resume", s.first())
+        assertEquals("t-w-newer", s.first())
         assertEquals("t-w-ep", s.focusAt)
         rule.onAllNodesWithText("S2 E4 · 20 min left", substring = true).assertCountEquals(1)
         press(Key.MediaPlayPause)
         assertEquals(listOf("t-w-ep", "t-w-ep"), opened)
         rule.runOnIdle { s.home() }
         settle()
-        assertEquals("t-resume", s.focusAt)
+        assertEquals("t-w-newer", s.focusAt)
     }
 
     @Test fun theProviderActionDescribesTheSelectedVideoAndNewKeepsItsCategory() {
@@ -662,6 +663,8 @@ class HomeScreenTest {
     }
 
     @Test fun playOnTheSecondUnfinishedTitleOpensThatTitle() {
+        s.watching = listOf(Watching.Item("com.netflix.ninja", "first", "First film", null, null,
+            null, null, 0, null, 60_000, 600_000, s.resume!!.savedAt))
         s.apps = s.apps + app(Kodi.PKG, "Kodi", 0xFF176CA5)
         s.kodi = Kodi.Item("Last Light", "movie", 1200.0, 4800.0, s.resume!!.savedAt - 1)
         settle()

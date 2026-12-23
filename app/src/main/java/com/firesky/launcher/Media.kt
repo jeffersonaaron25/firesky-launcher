@@ -92,8 +92,7 @@ class MediaListener : NotificationListenerService() {
      */
     private val wake = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
-            if (!Wake.claim()) return
-            startActivity(Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP).putExtra("wake", true))
+            HomeKey.screenOn(c)
         }
     }
     private var wakeOn = false

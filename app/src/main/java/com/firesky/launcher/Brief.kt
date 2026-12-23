@@ -22,6 +22,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -29,7 +32,7 @@ import java.util.Locale
 /**
  * The first time the TV wakes each day, and again the first time after sunset, the home screen holds
  * back and says what the day is: the date, the weather, the light, tonight's sky, and anything new to
- * watch. It stays until a key is pressed, with "Go to home" picked, so there's time to read it.
+ * watch. It stays until a key is pressed, with one action picked, so there's time to read it.
  */
 object Brief {
     class Text(
@@ -45,6 +48,7 @@ object Brief {
 
     /** Wakes the home screen as if the TV had just woken, so the brief can be seen at once from adb. */
     @Volatile var wake: (() -> Unit)? = null
+    @Volatile var cancelWake: (() -> Unit)? = null
     /** A forecast older than this isn't the day's weather any more. */
     private const val OLD_MS = 3 * 3_600_000L
 
@@ -84,16 +88,25 @@ object Brief {
     internal fun wanted(lastDay: Int, lastEvening: Int, day: Int, minute: Int, sunset: Int): Boolean =
         lastDay != day || (minute >= sunset && lastEvening != day)
 
-    /** The brief, if this is the day's first wake or the first after sunset, and it's wanted. Asking counts as showing it. */
-    fun due(ctx: Context, s: HomeState, now: Calendar = Calendar.getInstance()): Text? {
+    /** A wake can still be handed to HDMI while the screen is covered. Count it only once visible. */
+    fun due(ctx: Context, s: HomeState, now: Calendar = Calendar.getInstance(), record: Boolean = true): Text? {
         if (!Prefs.brief) return null
         val day = now.get(Calendar.YEAR) * 1000 + now.get(Calendar.DAY_OF_YEAR)
         val minute = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
         val sunset = s.wx?.sun?.set ?: Sky.DEFAULT_SUN.set
         val p = prefs(ctx)
         if (!wanted(p.getInt("day", 0), p.getInt("evening", 0), day, minute, sunset)) return null
-        p.edit().putInt("day", day).apply { if (minute >= sunset) putInt("evening", day) }.apply()
-        return now(ctx, s, now)
+        val text = now(ctx, s, now)
+        if (record) shown(ctx, s, text)
+        return text
+    }
+
+    internal fun shown(ctx: Context, s: HomeState, text: Text) {
+        val now = Calendar.getInstance().apply { timeInMillis = text.at }
+        val day = now.get(Calendar.YEAR) * 1000 + now.get(Calendar.DAY_OF_YEAR)
+        val minute = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
+        val sunset = s.wx?.sun?.set ?: Sky.DEFAULT_SUN.set
+        prefs(ctx).edit().putInt("day", day).apply { if (minute >= sunset) putInt("evening", day) }.apply()
     }
 
     /**
@@ -125,7 +138,7 @@ private fun <V : Any> Arriving(v: V?, content: @Composable (V) -> Unit) {
 
 /** Laid out where the home screen names a title, in the same type, so the home screen can take its place without a jolt. */
 @Composable
-fun BriefView(b: Brief.Text) {
+fun BriefView(b: Brief.Text, action: String) {
     val z = LocalDz.current
     Column {
         Box(Modifier.height(z.d(20))) { T(b.label.uppercase(), 14f, 600, .7f, .16f) }
@@ -153,11 +166,12 @@ fun BriefView(b: Brief.Text) {
             Spacer(Modifier.height(z.d(34)))
             T(it, 20f, 500, color = WARM)
         }
-        // Picked, as the remote's OK will press it: any key goes home.
+        // Merge the visible text into a single button announcement.
         Spacer(Modifier.height(z.d(40)))
         Box(
-            Modifier.background(Color.White, RoundedCornerShape(z.d(14))).height(z.d(56)).padding(horizontal = z.d(28)),
+            Modifier.semantics(mergeDescendants = true) { role = Role.Button }
+                .widthIn(max = z.d(1130)).background(Color.White, RoundedCornerShape(z.d(14))).height(z.d(56)).padding(horizontal = z.d(28)),
             contentAlignment = Alignment.Center,
-        ) { T("Go to home", 21f, 600, color = Color(0xFF0B0E15)) }
+        ) { T(action, 21f, 600, color = Color(0xFF0B0E15)) }
     }
 }

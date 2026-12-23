@@ -9,6 +9,13 @@ put on a TV between releases (1.2.1, 1.2.2), which the next release always repla
 Before tagging a release, rename **Unreleased** to its version and date, like `## 1.2.0 - 2026-11-20`.
 The release workflow publishes that section as the release notes, and stops if it has none.
 
+## Unreleased
+
+- Press OK on the brief to pick up where you left off
+- Home puts a familiar app first at the time you use it
+- HDMI, casting and voice can wake straight to your show
+- A shorter wait if Home has trouble opening
+
 ## 1.13.0 - 2026-12-22
 
 - Save a film or show for later from its info page

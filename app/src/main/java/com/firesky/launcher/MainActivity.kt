@@ -71,6 +71,7 @@ class MainActivity : ComponentActivity(), Actions {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        HomeKey.starting()
         Prefs.init(this)
         Prefs.system24 = android.text.format.DateFormat.is24HourFormat(this)
         // For trying an update before it's published: point the check at another release feed.
@@ -139,6 +140,12 @@ class MainActivity : ComponentActivity(), Actions {
         music(Music.now)
         Music.changed = ::music
         Brief.wake = { woke() }
+        Brief.cancelWake = {
+            s.brief = null
+            s.briefPress.clear()
+            if (HomeKey.front) moveTaskToBack(true)
+        }
+        registerReceiver(briefTrial, android.content.IntentFilter("com.firesky.launcher.BRIEF"), android.Manifest.permission.DUMP, null)
         s.relearn = ::relearnSoon
         // Usually made already, so the dock is there in the very first frame.
         Apps.ready()?.let { s.apps = it }
@@ -218,6 +225,8 @@ class MainActivity : ComponentActivity(), Actions {
 
     private fun ready() {
         fresh = true
+        s.choosing = true
+        briefWeather()
         HomeKey.mark("cards ready")
         if (drawn && settled && entered) land()
     }
@@ -228,6 +237,7 @@ class MainActivity : ComponentActivity(), Actions {
      */
     override fun onStart() {
         super.onStart()
+        HomeKey.starting()
         if (stopped) showBackdrop()
     }
 
@@ -238,6 +248,11 @@ class MainActivity : ComponentActivity(), Actions {
 
     override fun onResume() {
         super.onResume()
+        HomeKey.starting()
+        if (Wake.skipped) {
+            moveTaskToBack(true)
+            return
+        }
         HomeKey.front = true
         HomeKey.visiting = false
         HomeKey.mark("resumed")
@@ -248,7 +263,15 @@ class MainActivity : ComponentActivity(), Actions {
         }
         // Brought back by the TV waking up: the rise plays, from the first card.
         val woke = Wake.take()
-        if (woke) woke()
+        if (woke) {
+            s.choosing = false
+            woke()
+            if (!stopped && fresh) {
+                fresh = false
+                lifecycleScope.launch { refresh(); ready() }
+            }
+            if (fresh) s.choosing = true
+        }
         // A quick trip to the player can skip onRestart and its refresh. Read just the saved
         // position in that case, and accept late reports for the usual two seconds.
         if (away && !stopped) {
@@ -291,7 +314,7 @@ class MainActivity : ComponentActivity(), Actions {
         main.removeCallbacks(landAnyway)
         // Anything pressed while the picture of the home screen was up is played now, but only if
         // the real one is laid out as the picture shows, so a press can't land on a different tile.
-        if (!HomeKey.typedAhead) return arrive()
+        if (s.brief != null || !HomeKey.typedAhead) return arrive()
         val why = when {
             !fresh -> "the cards weren't up to date in time"
             !leftPlain -> "something was open over the home screen when you left"
@@ -317,6 +340,7 @@ class MainActivity : ComponentActivity(), Actions {
      */
     private fun playTyped(frame: Int) {
         Choreographer.getInstance().postFrameCallback {
+            if (s.brief != null) return@postFrameCallback arrive()
             val settled = HomeKey.front && s.plain && s.focusAt == selected() && s.shape(s.focusAt) == Backdrop.shape
             when {
                 settled && frame >= 1 -> {
@@ -369,6 +393,8 @@ class MainActivity : ComponentActivity(), Actions {
 
     override fun onPause() {
         super.onPause()
+        HomeKey.paused()
+        s.briefPress.clear()
         HomeKey.front = false
         s.shown = false
         away = true
@@ -379,7 +405,7 @@ class MainActivity : ComponentActivity(), Actions {
         // The picture for next time is taken once Android has been told this screen has stepped
         // aside, so the app that's opening isn't kept waiting while it's made.
         // A future sky and the chooser must never become the next instant Home picture.
-        if (leavingChooser || s.finishBy != null) {
+        if (leavingChooser || s.finishBy != null || s.brief != null) {
             Backdrop.home = null
             Backdrop.shape = null
         } else main.post(snapNow)
@@ -426,15 +452,17 @@ class MainActivity : ComponentActivity(), Actions {
         Resume.changed = null
         Music.changed = null
         Brief.wake = null
+        Brief.cancelWake = null
+        unregisterReceiver(briefTrial)
         Apps.changed = null
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        when {
-            intent.getBooleanExtra("wake", false) -> woke()
-            opened -> {} // Back from an app: stay on the tile you left.
-            else -> s.home()
+        if (!opened) {
+            s.briefPress.clear()
+            s.brief = null
+            s.home()
         }
     }
 
@@ -462,11 +490,11 @@ class MainActivity : ComponentActivity(), Actions {
      */
     private suspend fun refresh() {
         val ctx = this
-        val candidates = (Apps.DOCK + s.apps.map { it.pkg }).toSet()
+        val candidates = s.apps.mapTo(HashSet()) { it.pkg }
         coroutineScope {
             val used = async(Dispatchers.Default) {
-                val h = Usage.history(ctx)
-                Used(h, Usage.lastUsed(ctx, h), Usage.usual(h, candidates), Usage.minutes(h))
+                val h = runCatching { Usage.history(ctx) }.getOrNull()
+                Used(h, runCatching { Usage.lastUsed(ctx, h) }.getOrDefault(emptyMap()), Usage.usual(h, candidates), Usage.minutes(h))
             }
             val kodi = async(Dispatchers.IO) { Kodi.latest(ctx) }
             val watching = async(Dispatchers.IO) { Watching.latest(ctx) }
@@ -596,7 +624,7 @@ class MainActivity : ComponentActivity(), Actions {
      */
     private suspend fun loadDetails(picks: List<Tmdb.Item>) {
         val ctx = this
-        val want = (picks.map { it.movie to it.id } + s.watching.filter { it.season != null }.mapNotNull { s.shows[it.title] }.map { false to it.id }).distinct()
+        val want = (picks.map { it.movie to it.id } + s.watching.filter { it.season != null }.mapNotNull { s.shows[it.title] }.filter { it.id > 0 }.map { false to it.id }).distinct()
         suspend fun show(read: (Boolean, Int) -> Details.Info?) {
             val got = want.mapNotNull { (movie, id) -> read(movie, id) }.associateBy { it.key }
             withContext(Dispatchers.Main) {
@@ -653,10 +681,28 @@ class MainActivity : ComponentActivity(), Actions {
         }
     }
 
+    /** DUMP-only scenarios. No invented history, playback URLs or brief dates are written. */
+    private val briefTrial = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: android.content.Context, i: Intent) {
+            if (i.getBooleanExtra("reset", false)) {
+                s.brief = null
+                s.shows = s.shows - TRIAL_SHOW
+                lifecycleScope.launch { refresh(); ready(); s.home() }
+                return
+            }
+            s.previewBrief(i)
+            s.brief = Brief.now(this@MainActivity, s)
+        }
+    }
+
     /** Waking: the rise, and on the day's first wake or the first after sunset, the brief. */
     private fun woke() {
         s.woke()
-        s.brief = runCatching { Brief.due(this, s) }.getOrNull()
+        s.brief = runCatching { Brief.due(this, s, record = false) }.getOrNull()
+        s.briefVisible = { brief ->
+            Wake.whenConfirmed(main) { Brief.shown(this, s, brief) }
+            s.briefVisible = null
+        }
         if (s.brief?.weather == null && s.brief != null) HomeKey.note("brief up without the weather: the forecast is old")
     }
 

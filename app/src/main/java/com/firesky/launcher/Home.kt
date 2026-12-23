@@ -258,9 +258,13 @@ private fun handleKey(s: HomeState, act: Actions, e: KeyEvent, fm: FocusManager)
         return true
     }
     if (!up) s.glance()
-    // The brief stays until a key: any press puts it away, as "Go to home", and does nothing else.
     if (s.brief != null) {
-        if (up) s.brief = null
+        val choice = s.briefPress.key(e.nativeKeyEvent, s.nextAction())
+        if (up) {
+            s.briefPress.clear()
+            s.brief = null
+            if (choice != null && !s.launchPending && !HomeKey.covering) act.open(choice)
+        }
         return true
     }
     // The app you picked is still opening, so another OK would open it twice.
@@ -844,7 +848,20 @@ private fun Screen(s: HomeState, act: Actions) {
 
         if (chooser == null) Box(Modifier.offset(z.d(72), z.d(176)).graphicsLayer { alpha = ui }.rising(300f)) { Hero(hero, s, now.timeInMillis, motion) }
         if (briefA > 0f) (s.brief ?: lastBrief)?.let { b ->
-            Box(Modifier.offset(z.d(72), z.d(176)).rising(300f, always = true).graphicsLayer { alpha = briefA }) { BriefView(b) }
+            val action = s.nextAction(tonight.firstOrNull())
+            Box(Modifier.offset(z.d(72), z.d(176)).rising(300f, always = true).graphicsLayer { alpha = briefA }) {
+                BriefView(b, action.label)
+            }
+            if (s.brief != null && !rising) LaunchedEffect(b.at, action.identity, s.backTick, s.wakeTick) {
+                // A press before the first visible frame, even if replayed later, is never a launch.
+                withFrameNanos { }
+                while (HomeKey.covering) withFrameNanos { }
+                withFrameNanos { }
+                if (s.brief?.at == b.at) {
+                    s.briefPress.shown(action, SystemClock.uptimeMillis())
+                    s.briefVisible?.invoke(b)
+                }
+            }
         }
 
         // Light sweeping across the placeholders, in step along each row, only while there are any.
