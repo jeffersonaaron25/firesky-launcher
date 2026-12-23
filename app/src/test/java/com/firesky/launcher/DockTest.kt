@@ -20,7 +20,7 @@ class DockTest {
         override fun open(c: Card) {}
         override fun amazonHome() {}
     }
-    private val playStation = listOf(Hdmi.Dev("PlayStation 5", 2, true))
+    private val playStation = Hdmi.Inputs(true, listOf(Hdmi.Dev("PlayStation 5", 2, true)))
 
     @Before fun setUp() { Prefs.init(ctx); s.load(ctx) }
 
@@ -89,5 +89,55 @@ class DockTest {
         Prefs.set(Prefs.PS5, "off")
         assertTrue(s.dock().none { it.dockId == "ps5" })
         assertEquals(0, Prefs.ps5Port)
+    }
+
+    @Test fun sourcesKeepSavedPositionsAndRespectThePlayStationSwitch() {
+        s.order = listOf("all", "ps5", "settings")
+        s.hdmi = Hdmi.preview("2:PlayStation_5:on,3:Xbox,1:Nintendo_Switch,4:Soundbar")
+        assertEquals(listOf("all", "ps5", "settings", "hdmi-1", "hdmi-3"), s.dock().map { it.dockId })
+        val xbox = s.dock().last()
+        assertEquals("Xbox", xbox.title)
+        assertEquals(3, xbox.port)
+        assertEquals("", xbox.meta)
+        assertEquals("HDMI 3", xbox.label)
+        assertTrue(s.tonight().none { it.title == "Xbox" })
+        assertTrue(s.shift("hdmi-3", -1))
+        val moved = s.dock().map { it.dockId }
+        s.hdmi = Hdmi.preview("2:PlayStation_5:on,1:Nintendo_Switch")
+        assertTrue(s.dock().none { it.dockId == "hdmi-3" })
+        s.hdmi = Hdmi.preview("2:PlayStation_5:on,1:Nintendo_Switch,3:Xbox")
+        assertEquals(moved, s.dock().map { it.dockId })
+        Prefs.set(Prefs.PS5, "off")
+        assertEquals(moved - "ps5", s.dock().map { it.dockId })
+    }
+
+    @Test fun aManualPlayStationNeedsATvAndNeverInventsStandbyOrDuplicatesAPort() {
+        Prefs.set(Prefs.PS5, "2")
+        s.hdmi = Hdmi.Inputs()
+        assertTrue(s.dock().none { it.port != 0 })
+        s.hdmi = Hdmi.Inputs(true)
+        assertEquals("", s.dock().single { it.port == 2 }.meta)
+        s.hdmi = Hdmi.preview("2:Xbox,2:Second,4:AV_Receiver")
+        assertEquals(listOf("Xbox"), s.dock().filter { it.port != 0 }.map { it.title })
+    }
+
+    @Test fun aNewSourceOnTheSamePortKeepsItsPlaceButDropsOldKeyPresses() {
+        s.hdmi = Hdmi.preview("3:Xbox")
+        val shape = s.shape("d-hdmi-3")
+        s.hdmi = Hdmi.preview("3:Switch")
+        assertEquals("d-hdmi-3", s.dock().first().key)
+        assertFalse(shape == s.shape("d-hdmi-3"))
+    }
+
+    @Test fun hidingAnInputNeverHidesAnAppAndResetRestoresIt() {
+        s.hdmi = Hdmi.preview("1:Cable_Box,2:PlayStation_5:standby")
+        val box = s.dock().single { it.port == 1 }
+        assertEquals("Standby", s.dock().single { it.port == 2 }.meta)
+        assertFalse(s.tonight().any { it.port > 0 })
+        s.hide(box, null)
+        assertTrue(s.dock().none { it.port == 1 })
+        assertFalse(s.toast!!.contains("All apps"))
+        s.resetDock()
+        assertTrue(s.dock().any { it.port == 1 })
     }
 }

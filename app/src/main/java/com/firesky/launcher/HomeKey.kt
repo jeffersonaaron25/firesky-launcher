@@ -2,7 +2,9 @@ package com.firesky.launcher
 
 import android.accessibilityservice.AccessibilityService
 import android.app.ActivityManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.IntentFilter
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
@@ -33,7 +35,30 @@ import kotlin.concurrent.thread
 class HomeKey : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper())
     private var mask: View? = null
-    private var lastGo = 0L
+    private var lastGo = -800L
+    private var source = WakeSource.UNKNOWN
+    private var startedApp: String? = null
+    private var window: String? = null
+    private var beforeWake: String? = null
+    private var waking = false
+    private var trial: String? = null
+
+    private val arrival = Arrival(main, {
+        (trial != null || Guard.mayTry(this)).also { if (!it) note("Guard declined another start") }
+    }, { attempt ->
+        if (attempt == 1) {
+            glance?.hide()
+            cover(dark = waking)
+            if (waking) Wake.ask() else prepare()
+        }
+        if (trial == "never" || trial == "away" || (trial == "retry" && attempt == 1)) {
+            note("test attempt $attempt without a start")
+        } else bringBack(attempt)
+    }, {
+        note("stopped waiting for FireSky ${since()}")
+        Wake.cancel()
+        lift(immediate = true)
+    })
     @Volatile private var pressed = 0L
     @Volatile private var task: ActivityManager.AppTask? = null
 
@@ -63,39 +88,117 @@ class HomeKey : AccessibilityService() {
      * arrives after that, by which time Amazon's home has been on screen for most of a second.
      */
     private fun watchLog() {
-        log = LogTail("home-log", listOf("logcat", "-T", "1", "-v", "brief", "-b", "system", "-s", "ActivityManager:I", "PowerManagerService:I")) { l ->
-            // Straight from this thread: a moment spent queueing can be what lets Amazon's home in.
-            if ("START u0" in l && "category.HOME" in l && AMAZON in l) {
-                // The Home button is the system's own start (uid 1000). Anything else is Amazon's home
-                // opened on purpose, such as its Settings, which is a page of its home screen.
-                if (" from uid 1000" in l) visiting = false else if (visiting) return@LogTail
-                go("home button")
-            } else if ("Waking up from sleep" in l) wake()
+        log = LogTail("home-log", listOf("logcat", "-T", "1", "-v", "brief", "-b", "system", "-s",
+            "ActivityManager:I", "ActivityTaskManager:I", "PowerManagerService:I")) { line ->
+            when {
+                "Waking up from sleep" in line -> {
+                    val reason = wakeSource(line)
+                    // A console or a cast has the screen, and a voice request may be about to.
+                    if (reason == WakeSource.REMOTE || reason == WakeSource.UNKNOWN) {
+                        // First, so the home screen knows it's a wake however soon it resumes.
+                        if (!front) Wake.ask()
+                        hurry()
+                    }
+                    main.postAtFrontOfQueue { wake(reason) }
+                }
+                "START u0" in line && "category.HOME" in line && AMAZON in line -> {
+                    val button = " from uid 1000" in line
+                    if (button && interactive()) hurry()
+                    main.postAtFrontOfQueue {
+                        if (button) visiting = false
+                        if (!visiting) go("home button", explicit = button)
+                    }
+                }
+                "START u0" in line && "cmp=" in line -> {
+                    val pkg = line.substringAfter("cmp=").substringBefore('/')
+                    if (otherApp(pkg)) main.post { appStart(pkg) }
+                }
+            }
         }
     }
 
-    /**
-     * The TV is waking up. Fire OS puts Amazon's home up before the screen lights, so the home
-     * screen comes back now, under a black cover that the wake-up rise starts from.
-     */
-    private fun wake() {
-        if (!Wake.claim()) return
+    /** When the log thread last brought the task forward itself, for [bringBack] to count as its first try. */
+    @Volatile private var hurried = 0L
+
+    /** Straight from the log thread. The main thread may be busy with the cover for a tenth of a second
+     * or more, and that's long enough for Amazon's home to be seen. Everything else waits its turn. */
+    private fun hurry() {
+        if (front || Guard.blocked(this)) return
+        if (toFront(task) || toFront(findTask().also { task = it })) hurried = SystemClock.uptimeMillis()
+    }
+
+    private fun otherApp(pkg: String) = pkg != packageName && pkg != AMAZON &&
+        pkg != "android" && pkg != "com.android.systemui" && pkg.isNotBlank()
+
+    /** Fire OS routinely resumes the previous player. Only a new activity launch can
+     * corroborate a voice request. Do not log the activity, link or title. */
+    private fun appStart(pkg: String) {
+        if (!arrival.active && !Wake.recent) return
+        startedApp = pkg
+        if (Wake.recent && skipWake(source, appStarted = true)) yieldWake()
+        else if (arrival.active && window == pkg && (!waking || pkg != beforeWake)) yieldToViewer()
+    }
+
+    private fun yieldToViewer() {
+        note("viewer switched apps ${since()}")
+        if (waking) return yieldWake()
+        arrival.cancel()
+    }
+
+    private fun yieldWake() {
+        note("leaving wake to $source")
+        Wake.skip()
+        fallback?.cancel()
+        arrival.cancel()
+        lift(immediate = true)
+        if (waking) Brief.cancelWake?.invoke()
+        main.removeCallbacks(unclaimed)
+        main.postDelayed(unclaimed, UNCLAIMED_MS)
+    }
+
+    /** A console can wake the TV and never put up a picture, such as one updating itself overnight.
+     * That leaves Amazon's home on screen, which nobody asked for. */
+    private val unclaimed = Runnable { if (amazonOnTop && !front && !visiting) go("nothing took the screen", explicit = false) }
+
+    /** Both the early log and SCREEN_ON arrive here on the main thread. A duplicate can
+     * improve the reason without ever starting a second request. */
+    private fun wake(reason: WakeSource, simulate: Boolean = false, appStarted: Boolean = false) {
+        val first = Wake.claim(simulate)
+        if (!Wake.recent || Wake.skipped) return
+        if (first) {
+            beforeWake = window
+            startedApp = null
+            source = reason
+        } else if (reason != WakeSource.UNKNOWN) source = reason
+        note("wake $source, first=$first")
+        if (skipWake(source, appStarted || startedApp != null)) return yieldWake()
+        if (!first) return
+        begin(wake = true)
+    }
+
+    private fun begin(wake: Boolean) {
         pressed = SystemClock.uptimeMillis()
-        note("waking up")
-        Wake.ask()
-        main.post {
-            glance?.hide()
-            cover(dark = true)
-            main.removeCallbacks(giveUp)
-            main.postDelayed(giveUp, 7000)
-        }
-        val moved = toFront(task) || toFront(findTask().also { task = it })
-        note("task to front: $moved ${since()}")
-        if (!moved) {
-            Wake.cancel()
-            runCatching {
-                startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP).putExtra("wake", true))
-            }
+        waking = wake
+        typed.clear()
+        if (wake && mask != null) lift(immediate = true)
+        arrival.begin()
+    }
+
+    // Synthetic wakes exercise the normal cover and retry timers, without spending Guard tries.
+    private val pretend = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            val reason = wakeSource("reason=" + i.getStringExtra("source"))
+            val late = i.getBooleanExtra("late", false)
+            val opens = i.getBooleanExtra("opens", reason == WakeSource.VOICE)
+            if (arrival.active) arrival.cancel()
+            trial = i.getStringExtra("start") ?: "normal"
+            if (late) {
+                trial = "never"
+                wake(WakeSource.UNKNOWN, simulate = true)
+                main.postDelayed({ if (arrival.active && trial == "never") wake(reason, appStarted = opens) }, 350)
+            } else wake(reason, simulate = true, appStarted = opens)
+            if (trial == "away") main.postDelayed({ if (trial == "away") yieldToViewer() }, 350)
+            if (!arrival.active) trial = null
         }
     }
 
@@ -112,6 +215,7 @@ class HomeKey : AccessibilityService() {
         // Both are slow the first time, and a Home press has no time to spare for that.
         getSystemService(PowerManager::class.java)?.isInteractive
         Guard.warm(this)
+        registerReceiver(pretend, IntentFilter("com.firesky.launcher.WAKE"), android.Manifest.permission.DUMP, null)
         watchLog()
         watching = Watching.watch(this)
         // The list of apps and the star catalogue take a moment to make, so they're made now, in the
@@ -125,6 +229,7 @@ class HomeKey : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         me = null
+        runCatching { unregisterReceiver(pretend) }
         log?.stop()
         watching?.stop()
         lift()
@@ -170,60 +275,57 @@ class HomeKey : AccessibilityService() {
         val pkg = e.packageName?.toString()
         // What's in front: Amazon's home, or another app's window. Its own pop-ups change neither.
         if (pkg != AMAZON) amazonOnTop = false
+        if (pkg != null && otherApp(pkg)) {
+            window = pkg
+            if (arrival.active && pkg == startedApp && (!waking || pkg != beforeWake)) yieldToViewer()
+        }
+        if (pkg == packageName) window = null
         if (pkg != AMAZON || e.className?.toString() != AMAZON_HOME) return
         amazonOnTop = true
         // Amazon's home often reports itself late, after the home screen is already back. Acting on
         // that would cover the real home screen with nothing to lift it.
-        if (!front && !visiting) go("amazon home")
+        if (!front && !visiting) go("amazon home", explicit = false)
     }
 
-    /** Called from the log thread as well as the main one. */
-    private fun go(why: String) {
-        val now = SystemClock.uptimeMillis()
-        // Fire OS shuffles apps while the TV sleeps. Waking is handled by wake().
-        if (getSystemService(PowerManager::class.java)?.isInteractive != true) return
-        synchronized(this) {
-            if (now - lastGo < 800) return
-            lastGo = now
+    private fun go(why: String, explicit: Boolean = true) {
+        if (!interactive()) return
+        if (!explicit && (Wake.skipped || arrival.active)) return
+        if (explicit && Wake.recent) {
+            Wake.home()
+            if (waking) lift(immediate = true)
         }
-        if (!Guard.mayTry(this)) {
-            note("FireSky keeps failing to open, so leaving Amazon's home on screen")
+        val now = SystemClock.uptimeMillis()
+        if (now - lastGo < 800 || arrival.active) return
+        lastGo = now
+        startedApp = null
+        note("going home: $why")
+        begin(wake = false)
+    }
+
+    private fun findTask() = runCatching { getSystemService(ActivityManager::class.java).appTasks.firstOrNull() }
+        .onFailure { note("finding task failed: $it") }.getOrNull()
+
+    private fun toFront(t: ActivityManager.AppTask?) = t != null && runCatching { t.moveToFront() }
+        .onFailure { note("moveToFront failed: $it") }.isSuccess
+
+    /** Prefer the existing task. If a successful call never results in a lifecycle callback,
+     * retry with an explicit start instead of repeating a stale task move. */
+    private fun bringBack(attempt: Int) {
+        if (attempt == 1 && SystemClock.uptimeMillis() - hurried < 1000) {
+            hurried = 0
+            note("task already brought forward ${since()}")
             return
         }
-        pressed = now
-        note("going home: $why")
-        // Ahead of anything else waiting: a moment spent here is Amazon's home showing.
-        main.postAtFrontOfQueue {
-            glance?.hide()
-            cover()
-            main.removeCallbacks(giveUp)
-            main.postDelayed(giveUp, 7000)
-            prepare()
+        if (attempt == 1 && !front && (toFront(task) || toFront(findTask().also { task = it }))) {
+            note("attempt $attempt requested task to front ${since()}")
+            return
         }
-        bringBack()
-    }
-
-    private fun findTask() = runCatching { getSystemService(ActivityManager::class.java).appTasks.firstOrNull() }.getOrNull()
-
-    private fun toFront(t: ActivityManager.AppTask?) = t != null && runCatching { t.moveToFront() }.isSuccess
-
-    /**
-     * Fire OS holds back anything opened for 5 seconds after Home, but bringing our own task back to
-     * the front isn't subject to that. Asking before the app you're leaving has finished pausing
-     * means Amazon's home never opens at all, which saves about a second, so this comes first.
-     * Starting fresh is only for when there's no task.
-     */
-    private fun bringBack() {
-        val moved = toFront(task) || toFront(findTask().also { task = it })
-        note("task to front: $moved ${since()}")
-        if (!moved) runCatching {
-            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
-        }
+        if (attempt == 1 && !front) note("no task could be brought forward")
+        note("attempt $attempt requesting start ${since()}")
+        requestStart(this, attempt)
     }
 
     private fun since() = "+${SystemClock.uptimeMillis() - pressed}ms"
-
-    private val giveUp = Runnable { note("gave up waiting ${since()}"); lift() }
 
     private var slowLift = false
     private var sceneKey = ""
@@ -267,11 +369,16 @@ class HomeKey : AccessibilityService() {
             .onFailure { Log.w(TAG, "couldn't cover the screen", it) }
     }
 
-    private fun lift() {
-        main.removeCallbacks(giveUp)
+    private fun lift(immediate: Boolean = false) {
+        arrival.finish()
+        trial = null
         typing = false; typed.clear()
         val v = mask ?: return
         mask = null
+        if (immediate) {
+            runCatching { getSystemService(WindowManager::class.java).removeViewImmediate(v) }
+            return
+        }
         v.animate().alpha(0f).setDuration(if (slowLift) 500 else 180).withEndAction {
             runCatching { getSystemService(WindowManager::class.java).removeView(v) }
         }.start()
@@ -341,8 +448,41 @@ class HomeKey : AccessibilityService() {
     companion object {
         private const val TAG = "FireSkyHome"
         private const val AMAZON = "com.amazon.tv.launcher"
+        /** Longer than a wake is remembered for, and than a TV takes to change input. */
+        private const val UNCLAIMED_MS = 8000L
         private const val AMAZON_HOME = "com.amazon.tv.launcher.ui.HomeActivity_vNext"
         private var me: HomeKey? = null
+        private var fallback: Arrival? = null
+
+        private fun requestStart(ctx: Context, attempt: Int) {
+            runCatching {
+                ctx.startActivity(Intent(ctx, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+            }.onSuccess { note("startActivity returned on attempt $attempt") }
+                .onFailure { note("startActivity failed on attempt $attempt: $it") }
+        }
+
+        /** Without the accessibility service there is no cover or window observer. */
+        fun screenOn(ctx: Context) {
+            me?.let { it.wake(WakeSource.UNKNOWN); return }
+            if (!Wake.claim()) return
+            val app = ctx.applicationContext
+            Wake.ask()
+            fallback?.finish()
+            fallback = Arrival(Handler(Looper.getMainLooper()), { Guard.mayTry(app) }, {
+                requestStart(app, it)
+            }, { Wake.cancel(); note("screen-on start timed out or declined") }).also { it.begin() }
+        }
+
+        fun starting() {
+            me?.arrival?.starting()
+            fallback?.starting()
+        }
+
+        fun paused() {
+            me?.arrival?.paused()
+            fallback?.paused()
+        }
 
         /**
          * You've gone to one of Amazon's own screens on purpose (its Settings, or its home), so it can
@@ -401,6 +541,7 @@ class HomeKey : AccessibilityService() {
 
         /** The home screen is up, so the cover can go: [atOnce] for right now, from the main thread. */
         fun arrived(c: Context, atOnce: Boolean = false) {
+            fallback?.finish()
             Guard.arrived(c)
             me?.let { s ->
                 if (s.mask != null) note("home screen up ${s.since()}")
@@ -446,11 +587,17 @@ object Guard {
     /** The first read waits on the disk, so it's done before anyone presses Home. */
     fun warm(c: Context) { prefs(c).getInt("tries", 0) }
 
+    /** Whether [mayTry] would refuse now, without counting as a try. */
+    fun blocked(c: Context): Boolean {
+        val p = prefs(c)
+        return p.getInt("tries", 0) >= MAX_TRIES && System.currentTimeMillis() - p.getLong("at", 0) < PAUSE_MS
+    }
+
     fun mayTry(c: Context): Boolean {
         val p = prefs(c)
         val now = System.currentTimeMillis()
         val tries = p.getInt("tries", 0)
-        if (tries >= MAX_TRIES && now - p.getLong("at", 0) < PAUSE_MS) return false
+        if (blocked(c)) return false
         p.edit().putInt("tries", if (tries >= MAX_TRIES) 1 else tries + 1).putLong("at", now).apply()
         return true
     }
@@ -459,9 +606,28 @@ object Guard {
 }
 
 /** One wake-up, whichever part of the app notices it first. */
-object Wake {
-    private const val WINDOW_MS = 5000L
+internal val Wake = WakeCycle()
+
+internal class WakeCycle {
+    private val WINDOW_MS = 5000L
     private var at = -WINDOW_MS
+    private var external = false
+    private var pending = false
+    val recent get() = pending && SystemClock.elapsedRealtime() - at < WINDOW_MS
+    val skipped get() = external && recent
+
+    fun skip() { external = true; cancel() }
+    fun home() { pending = false; cancel() }
+
+    /** The brief can draw before a delayed HDMI/voice signal arrives. Only commit the date
+     * once the two reports of this wake have had a chance to agree. */
+    fun whenConfirmed(handler: Handler, record: () -> Unit) {
+        if (skipped) return
+        if (!recent) return record()
+        val wakeAt = at
+        handler.postDelayed({ if (at == wakeAt && !external) record() },
+            (wakeAt + WINDOW_MS - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+    }
 
     /** When the home screen was asked back for a wake, so it plays the rise when it arrives. */
     @Volatile private var askedAt = 0L
@@ -471,10 +637,12 @@ object Wake {
 
     /** True only for the first to report this wake. The other report comes within a second or two. */
     @Synchronized
-    fun claim(): Boolean {
+    fun claim(simulate: Boolean = false): Boolean {
         val now = SystemClock.elapsedRealtime()
-        if (now - at < WINDOW_MS) return false
+        if (!simulate && now - at < WINDOW_MS) return false
         at = now
+        pending = true
+        external = false
         return true
     }
 

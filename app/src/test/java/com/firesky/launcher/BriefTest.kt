@@ -3,7 +3,12 @@ package com.firesky.launcher
 import android.content.Intent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -95,6 +100,71 @@ class BriefTest {
         assertFalse(Brief.wanted(day, 0, day, 12 * 60, 17 * 60))
     }
 
+    @Test fun theButtonNamesAndOpensTheFirstNamedTitle() {
+        val s = HomeState()
+        val app = "com.netflix.ninja"
+        s.apps = listOf(AppEntry(app, "Netflix", Intent(), null, null, Color.Red))
+        s.watching = listOf(Watching.Item(app, "one", "Harbour", 2, 3, null, "resume", Long.MAX_VALUE, "page",
+            120_000, 600_000, System.currentTimeMillis()))
+        val opened = mutableListOf<String>()
+        rule.mainClock.autoAdvance = false
+        rule.setContent { Home(s, object : Actions {
+            override fun open(c: Card) { opened += c.key }
+            override fun amazonHome() {}
+        }) }
+        s.brief = Brief.text(at(7), null, sun, notes, null)
+        rule.mainClock.advanceTimeBy(800)
+        rule.onNodeWithText("Resume Harbour").assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        assertEquals("t-w-one", s.first())
+        // OK opens something now, so the way home is named beside it.
+        rule.onNodeWithText("Go to home").assertExists()
+        rule.onRoot().performKeyInput { advanceEventTime(100); pressKey(Key.DirectionCenter) }
+        rule.mainClock.advanceTimeBy(200)
+        assertEquals(listOf("t-w-one"), opened)
+        assertNull(s.brief)
+    }
+
+    @Test fun aCoveredBriefDoesNotUseUpEitherGreeting() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val state = HomeState()
+        val evening = at(19)
+        assertNotNull(Brief.due(ctx, state, evening, record = false))
+        val shown = Brief.due(ctx, state, evening, record = false)!!
+        Brief.shown(ctx, state, shown)
+        assertNull(Brief.due(ctx, state, evening))
+    }
+
+    @Test fun backAndAHeldOkLeaveTheBriefWithoutOpeningItsApp() {
+        val s = HomeState()
+        s.apps = listOf(AppEntry("a", "Orchard", Intent(), null, null, Color.Red))
+        val opened = mutableListOf<String>()
+        rule.mainClock.autoAdvance = false
+        rule.setContent { Home(s, object : Actions {
+            override fun open(c: Card) { opened += c.key }
+            override fun amazonHome() {}
+        }) }
+        fun start() {
+            s.previewBrief(Intent().putExtra("habit", "a"))
+            s.brief = Brief.text(at(7), null, sun, notes, null)
+        }
+        start()
+        rule.mainClock.advanceTimeBy(1900)
+        rule.onRoot().performKeyInput { pressKey(Key.Back) }
+        assertNull(s.brief)
+        start()
+        rule.mainClock.advanceTimeBy(1900)
+        rule.onRoot().performKeyInput {
+            keyDown(Key.DirectionCenter)
+            advanceEventTime(800)
+            keyUp(Key.DirectionCenter)
+        }
+        assertNull(s.brief)
+        start()
+        rule.mainClock.advanceTimeBy(100)
+        rule.onRoot().performKeyInput { pressKey(Key.Enter) }
+        assertTrue(opened.isEmpty())
+    }
+
     @Test fun itShowsInPlaceOfTheTitleAndOkGoesHome() {
         val opened = mutableListOf<String>()
         val s = HomeState()
@@ -147,5 +217,7 @@ class BriefTest {
         s.brief = Brief.text(at(7, 45), wx(), sun, notes, null)
         rule.mainClock.advanceTimeBy(30_000)
         assertNotNull(s.brief)
+        s.shown = true
+        assertFalse(s.idleDue(Long.MAX_VALUE))
     }
 }

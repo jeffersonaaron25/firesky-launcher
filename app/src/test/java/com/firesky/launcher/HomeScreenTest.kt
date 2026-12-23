@@ -116,18 +116,19 @@ class HomeScreenTest {
         press(Key.MediaPlayPause)
         rule.runOnIdle {
             s.back()
-            s.watching = listOf(episode(25))
+            s.watching = listOf(episode(25), Watching.Item("com.amazon.firebat", "newer", "Another show",
+                1, 1, null, null, 0, null, 60_000, 600_000, at + 1))
             s.resume = Resume.Info("com.amazon.firebat", 180_000, 800_000, at + 1)
         }
         settle()
-        assertEquals("t-resume", s.first())
+        assertEquals("t-w-newer", s.first())
         assertEquals("t-w-ep", s.focusAt)
         rule.onAllNodesWithText("S2 E4 · 20 min left", substring = true).assertCountEquals(1)
         press(Key.MediaPlayPause)
         assertEquals(listOf("t-w-ep", "t-w-ep"), opened)
         rule.runOnIdle { s.home() }
         settle()
-        assertEquals("t-resume", s.focusAt)
+        assertEquals("t-w-newer", s.focusAt)
     }
 
     @Test fun theProviderActionDescribesTheSelectedVideoAndNewKeepsItsCategory() {
@@ -662,6 +663,8 @@ class HomeScreenTest {
     }
 
     @Test fun playOnTheSecondUnfinishedTitleOpensThatTitle() {
+        s.watching = listOf(Watching.Item("com.netflix.ninja", "first", "First film", null, null,
+            null, null, 0, null, 60_000, 600_000, s.resume!!.savedAt))
         s.apps = s.apps + app(Kodi.PKG, "Kodi", 0xFF176CA5)
         s.kodi = Kodi.Item("Last Light", "movie", 1200.0, 4800.0, s.resume!!.savedAt - 1)
         settle()
@@ -926,6 +929,22 @@ class HomeScreenTest {
             s.addToDock(pkg)
         }
         settle()
+    }
+
+    /** A console can be found while you're already in the dock, and its tile goes in ahead of Settings. */
+    @Test fun inputsAppearingInTheDockDontPushTheSelectedTileOutOfView() {
+        s.apps = Prefs.DEFAULT_DOCK.map { app(it, it.substringAfterLast('.'), 0xff004082) }
+        s.loading = false
+        settle()
+        press(Key.DirectionDown)
+        repeat(s.dock().lastIndex) { press(Key.DirectionRight) }
+        assertEquals("d-all", s.focusAt)
+        s.hdmi = Hdmi.preview("1:Xbox,2:Nintendo_Switch,3:Cable_Box,4:Blu-ray")
+        settle()
+        assertEquals("d-all", s.focusAt)
+        val tile = s.rects.getValue("d-all")
+        val screen = rule.onRoot().fetchSemanticsNode().size.width
+        assertTrue("All apps is clipped or out of view: $tile", tile.width >= screen * .04f && tile.right <= screen * .96f)
     }
 
     @Test fun aFullDockKeepsTheSelectedTileInViewEvenAfterMovingIt() {
@@ -1262,5 +1281,14 @@ class HomeScreenTest {
         assertTrue(s.menu!!.card.key.startsWith("all-"))
         press(Key.Back)
         assertTrue(opened.isEmpty())
+    }
+
+    @Test fun okOnANamedHdmiTileOpensThatInput() {
+        s.hdmi = Hdmi.preview("3:Xbox")
+        s.focus("d-hdmi-3")
+        settle()
+        assertEquals("d-hdmi-3", s.focusAt)
+        press(Key.DirectionCenter)
+        assertEquals(listOf("d-hdmi-3"), opened)
     }
 }

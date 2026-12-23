@@ -18,7 +18,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
-enum class Kind { APP, RESUME, KODI, USUAL, TITLE, PS5, SETTINGS, ALL, WEATHER, SETUP, UPDATE }
+enum class Kind { APP, RESUME, KODI, USUAL, TITLE, PS5, HDMI, SETTINGS, ALL, WEATHER, SETUP, UPDATE }
 
 /**
  * Anything you can select: a dock tile, a Tonight card or the weather. The hero shows its label, title and meta.
@@ -33,7 +33,7 @@ data class Card(
     val meta: String,
     val hue: Color,
     val progress: Float? = null,
-    val on: Boolean = false,
+    val on: Boolean? = null,
     val port: Int = 0,
     /** Which tile this is in the dock, or null for a Tonight card. */
     val dockId: String? = null,
@@ -96,7 +96,7 @@ const val STATUS = "status"
 /** Where trailers play. */
 const val YOUTUBE = "com.amazon.firetv.youtube"
 
-private val PS5_HUE = Color(0xFF1F58D6)
+private val INPUT_HUE = Color(0xFF1F58D6)
 private val GREY = Color(0xFF4A5060)
 private val SKY = Color(0xFF3A6EA5)
 
@@ -110,7 +110,7 @@ class HomeState {
     var watching by mutableStateOf<List<Watching.Item>>(emptyList())
     /** What TMDB knows about each show being watched, by title. */
     var shows by mutableStateOf<Map<String, Shows.Info>>(emptyMap())
-    var hdmi by mutableStateOf<List<Hdmi.Dev>>(emptyList())
+    var hdmi by mutableStateOf(Hdmi.Inputs())
     var wx by mutableStateOf<Weather.Wx?>(null)
     private var idleNow by mutableStateOf(false)
     /** The idle screen is up. */
@@ -139,6 +139,9 @@ class HomeState {
 
     var panel by mutableStateOf(false)
     /** The day's brief, while it's up in place of the cards on the first wake of the day. */
+    internal var briefVisible: ((Brief.Text) -> Unit)? = null
+    internal var choosing by mutableStateOf(true)
+    internal val briefPress = BriefPress()
     var brief by mutableStateOf<Brief.Text?>(null)
     /** A title's own page, when one is open. */
     var detail by mutableStateOf<Detail?>(null)
@@ -271,9 +274,9 @@ class HomeState {
     fun addToDock(pkg: String) {
         hidden = hidden - pkg; added = added + pkg
         layout?.hidden = hidden; layout?.added = added
-        // In before the PlayStation, Settings and All apps tiles, which stay at the end.
+        // In before the inputs, Settings and All apps tiles, which stay at the end.
         val ids = dock().mapNotNull { it.dockId }.filter { it != pkg }.toMutableList()
-        val at = ids.indexOfFirst { it == "ps5" || it == "settings" || it == "all" }.let { if (it < 0) ids.size else it }
+        val at = ids.indexOfFirst { it == "ps5" || it.startsWith("hdmi-") || it == "settings" || it == "all" }.let { if (it < 0) ids.size else it }
         ids.add(at, pkg)
         order = ids + order.filter { it !in ids }
         layout?.order = order
@@ -289,7 +292,17 @@ class HomeState {
     fun showHiddenApps() { hiddenApps = emptySet(); layout?.apps = hiddenApps }
 
     fun app(pkg: String?) = apps.firstOrNull { it.pkg == pkg }
-    private val ps5 get() = hdmi.firstOrNull { it.name.contains("PlayStation", ignoreCase = true) }
+    /** Keep the original PlayStation id and all existing saved positions. Other inputs
+     * keep their place by port even when the device label changes. */
+    private fun inputs(): List<Card> {
+        var havePs = false
+        return hdmi.tiles().map { d ->
+            val id = if (d.playStation && !havePs) { havePs = true; "ps5" } else "hdmi-${d.port}"
+            val kind = if (d.playStation) Kind.PS5 else Kind.HDMI
+            val power = when (d.on) { true -> "On"; false -> "Standby"; null -> "" }
+            Card("d-$id", kind, null, "HDMI ${d.port}", d.name, power, INPUT_HUE, on = d.on, port = d.port, dockId = id)
+        }
+    }
 
     fun appCard(a: AppEntry) = Card("a-${a.pkg}", Kind.APP, a.pkg, "", a.label, Fmt.used(lastUsed[a.pkg]), a.hue, dockId = a.pkg)
 
@@ -358,8 +371,8 @@ class HomeState {
         }
         // Music playing on the TV comes first: its cover, the song and who it's by. OK shows it on its own.
         musicCard()?.let { out += it }
-        ps5?.takeIf { it.on && !Prefs.ps5Off && "ps5" !in hidden }?.let {
-            out += Card("t-ps5", Kind.PS5, null, "HDMI ${it.port}", it.name, "On", PS5_HUE, on = true, port = it.port)
+        inputs().filter { it.on == true && it.dockId !in hidden }.forEach {
+            out += it.copy(key = "t-${it.dockId}", dockId = null)
         }
         val r = resume
         val k = kodi
@@ -406,13 +419,25 @@ class HomeState {
         val going = listOfNotNull(kodiCard?.let { it to k.playedAt }, resumeCard?.let { it to r.savedAt }) +
             named.map { (w, c) -> c to w.watchedAt }
         val continuing = going.filter { it.first.hideId !in hiddenCards }
-        out += continuing.sortedByDescending { it.second }.map { it.first }
+        val recent = continuing.sortedByDescending { it.second }.map { it.first }
+        val habit = usual?.takeIf { it.pkg !in hiddenApps && it.pkg !in hidden && "usual:${it.pkg}" !in hiddenCards }
+        val usualCard = habit?.let { u -> app(u.pkg)?.let { a ->
+            Card("t-usual", Kind.USUAL, a.pkg, "Usually now", a.label, u.whenText, a.hue, hideId = "usual:${a.pkg}")
+        } }
+        val strong = usualCard?.takeIf { habit.strong }
+        val started = recent.filter { inProgress(it) }
+        val first = started.firstOrNull { it.pkg == strong?.pkg } ?: strong ?: started.firstOrNull()
+        if (first != null) {
+            // After setup, the music playing and a console that's on, which are happening now. An
+            // update can wait behind what you came to watch.
+            val update = out.firstOrNull { it.kind == Kind.UPDATE }?.also(out::remove)
+            out += first
+            update?.let { out += it }
+        }
+        out += recent.filterNot { it === first || (it.key == "t-resume" && it.pkg == strong?.pkg) }
         out += fresh.distinctBy { it.key }
-        // A habitual app is a fallback when there's nothing to carry on with.
-        if (continuing.isEmpty()) usual?.takeIf { u -> going.none { it.first.pkg == u.pkg } }?.let { u ->
-            app(u.pkg)?.let { a ->
-                out += Card("t-usual", Kind.USUAL, a.pkg, "Usually now", a.label, u.whenText, a.hue, hideId = "usual:${a.pkg}")
-            }
+        if (strong == null && usualCard != null && continuing.isEmpty() && going.none { it.first.pkg == usualCard.pkg }) {
+            out += usualCard
         }
         val mine = out.filter { it.hideId == null || it.hideId !in hiddenCards }
         val room = (limit - mine.size).coerceAtLeast(0)
@@ -479,12 +504,7 @@ class HomeState {
         settingsTick
         val cards = LinkedHashMap<String, Card>()
         (Apps.DOCK + added).distinct().filter { it !in hiddenApps }.mapNotNull { app(it) }.forEach { cards[it.pkg] = appCard(it) }
-        // A PlayStation gets a tile when one is plugged in, or always, at the port you set.
-        val p = ps5
-        if (!Prefs.ps5Off && (p != null || Prefs.ps5Port > 0)) cards["ps5"] = Card(
-            "d-ps5", Kind.PS5, null, "HDMI ${p?.port ?: Prefs.ps5Port}", p?.name ?: "PlayStation 5",
-            if (p?.on == true) "On" else "Standby", PS5_HUE, on = p?.on == true, port = p?.port ?: Prefs.ps5Port, dockId = "ps5",
-        )
+        for (tile in inputs()) cards[requireNotNull(tile.dockId)] = tile
         cards["settings"] = Card("d-settings", Kind.SETTINGS, null, "", "Settings", "Fire TV settings", GREY, dockId = "settings")
         cards["all"] = Card("d-all", Kind.ALL, null, "", "All apps", if (apps.isEmpty()) "" else "${shownApps.size} apps", GREY, dockId = "all")
         val ids = order.filter { it in cards } + cards.keys.filter { it !in order }
@@ -606,7 +626,11 @@ class HomeState {
         val id = c.dockId
         // The PlayStation isn't an app, so it can't go to All apps: it's turned off in the settings instead.
         if (id == "ps5") { Prefs.set(Prefs.PS5, "off"); settingsTick++; toast = "PlayStation tile off. FireSky settings can bring it back" }
-        else if (id != null) { hidden = hidden + id; layout?.hidden = hidden; toast = "${c.title} moved to All apps" }
+        else if (id != null) {
+            hidden = hidden + id
+            layout?.hidden = hidden
+            toast = if (c.kind == Kind.HDMI) "${c.title} hidden · Reset the dock to bring it back" else "${c.title} moved to All apps"
+        }
         else c.hideId?.let {
             unsave(it)
             hiddenCards = hiddenCards + it; layout?.cards = hiddenCards
@@ -788,7 +812,7 @@ class HomeState {
     }
 
     /** Nothing is open over the home screen. */
-    val plain get() = !idle && !allApps && !panel && !quickGuide && detail == null && menu == null && moving == null && finishBy == null
+    val plain get() = brief == null && !idle && !allApps && !panel && !quickGuide && detail == null && menu == null && moving == null && finishBy == null
 
     /** The first card: where Home and waking put you. */
     fun first(): String? = (tonight().firstOrNull() ?: dock().firstOrNull())?.key
@@ -803,14 +827,16 @@ class HomeState {
                 else -> c.key
             }
         }
+        val dock = dock().joinToString(",") { c -> if (c.port == 0) c.key else c.key + ":" + c.port + ":" + c.title }
         return (if (wx != null) "wx," else "") + (if (browsing) "more," else "") + (if (offerGuide) "learn," else "") +
-            row + "|" + dock().joinToString(",") { it.key } + ">" + selected
+            row + "|" + dock + ">" + selected
     }
 
     fun idleDue(now: Long = SystemClock.uptimeMillis()) =
-        shown && !idle && !allApps && !panel && !quickGuide && detail == null && menu == null && moving == null && now - lastInput > IDLE_MS
+        shown && brief == null && !idle && !allApps && !panel && !quickGuide && detail == null && menu == null && moving == null && now - lastInput > IDLE_MS
 
     fun woke() {
+        briefPress.clear()
         home()
         wakeTick++
         live?.dawn()
