@@ -931,6 +931,22 @@ class HomeScreenTest {
         settle()
     }
 
+    /** A console can be found while you're already in the dock, and its tile goes in ahead of Settings. */
+    @Test fun inputsAppearingInTheDockDontPushTheSelectedTileOutOfView() {
+        s.apps = Prefs.DEFAULT_DOCK.map { app(it, it.substringAfterLast('.'), 0xff004082) }
+        s.loading = false
+        settle()
+        press(Key.DirectionDown)
+        repeat(s.dock().lastIndex) { press(Key.DirectionRight) }
+        assertEquals("d-all", s.focusAt)
+        s.hdmi = Hdmi.preview("1:Xbox,2:Nintendo_Switch,3:Cable_Box,4:Blu-ray")
+        settle()
+        assertEquals("d-all", s.focusAt)
+        val tile = s.rects.getValue("d-all")
+        val screen = rule.onRoot().fetchSemanticsNode().size.width
+        assertTrue("All apps is clipped or out of view: $tile", tile.width >= screen * .04f && tile.right <= screen * .96f)
+    }
+
     @Test fun aFullDockKeepsTheSelectedTileInViewEvenAfterMovingIt() {
         fillDock()
         val screen = rule.onRoot().fetchSemanticsNode().size.width

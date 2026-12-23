@@ -93,11 +93,18 @@ class HomeKey : AccessibilityService() {
             when {
                 "Waking up from sleep" in line -> {
                     val reason = wakeSource(line)
+                    // A console or a cast has the screen, and a voice request may be about to.
+                    if (reason == WakeSource.REMOTE || reason == WakeSource.UNKNOWN) {
+                        // First, so the home screen knows it's a wake however soon it resumes.
+                        if (!front) Wake.ask()
+                        hurry()
+                    }
                     main.postAtFrontOfQueue { wake(reason) }
                 }
                 "START u0" in line && "category.HOME" in line && AMAZON in line -> {
                     val button = " from uid 1000" in line
-                    main.post {
+                    if (button && interactive()) hurry()
+                    main.postAtFrontOfQueue {
                         if (button) visiting = false
                         if (!visiting) go("home button", explicit = button)
                     }
@@ -108,6 +115,16 @@ class HomeKey : AccessibilityService() {
                 }
             }
         }
+    }
+
+    /** When the log thread last brought the task forward itself, for [bringBack] to count as its first try. */
+    @Volatile private var hurried = 0L
+
+    /** Straight from the log thread. The main thread may be busy with the cover for a tenth of a second
+     * or more, and that's long enough for Amazon's home to be seen. Everything else waits its turn. */
+    private fun hurry() {
+        if (front || Guard.blocked(this)) return
+        if (toFront(task) || toFront(findTask().also { task = it })) hurried = SystemClock.uptimeMillis()
     }
 
     private fun otherApp(pkg: String) = pkg != packageName && pkg != AMAZON &&
@@ -135,7 +152,13 @@ class HomeKey : AccessibilityService() {
         arrival.cancel()
         lift(immediate = true)
         if (waking) Brief.cancelWake?.invoke()
+        main.removeCallbacks(unclaimed)
+        main.postDelayed(unclaimed, UNCLAIMED_MS)
     }
+
+    /** A console can wake the TV and never put up a picture, such as one updating itself overnight.
+     * That leaves Amazon's home on screen, which nobody asked for. */
+    private val unclaimed = Runnable { if (amazonOnTop && !front && !visiting) go("nothing took the screen", explicit = false) }
 
     /** Both the early log and SCREEN_ON arrive here on the main thread. A duplicate can
      * improve the reason without ever starting a second request. */
@@ -288,6 +311,11 @@ class HomeKey : AccessibilityService() {
     /** Prefer the existing task. If a successful call never results in a lifecycle callback,
      * retry with an explicit start instead of repeating a stale task move. */
     private fun bringBack(attempt: Int) {
+        if (attempt == 1 && SystemClock.uptimeMillis() - hurried < 1000) {
+            hurried = 0
+            note("task already brought forward ${since()}")
+            return
+        }
         if (attempt == 1 && !front && (toFront(task) || toFront(findTask().also { task = it }))) {
             note("attempt $attempt requested task to front ${since()}")
             return
@@ -420,6 +448,8 @@ class HomeKey : AccessibilityService() {
     companion object {
         private const val TAG = "FireSkyHome"
         private const val AMAZON = "com.amazon.tv.launcher"
+        /** Longer than a wake is remembered for, and than a TV takes to change input. */
+        private const val UNCLAIMED_MS = 8000L
         private const val AMAZON_HOME = "com.amazon.tv.launcher.ui.HomeActivity_vNext"
         private var me: HomeKey? = null
         private var fallback: Arrival? = null
@@ -557,11 +587,17 @@ object Guard {
     /** The first read waits on the disk, so it's done before anyone presses Home. */
     fun warm(c: Context) { prefs(c).getInt("tries", 0) }
 
+    /** Whether [mayTry] would refuse now, without counting as a try. */
+    fun blocked(c: Context): Boolean {
+        val p = prefs(c)
+        return p.getInt("tries", 0) >= MAX_TRIES && System.currentTimeMillis() - p.getLong("at", 0) < PAUSE_MS
+    }
+
     fun mayTry(c: Context): Boolean {
         val p = prefs(c)
         val now = System.currentTimeMillis()
         val tries = p.getInt("tries", 0)
-        if (tries >= MAX_TRIES && now - p.getLong("at", 0) < PAUSE_MS) return false
+        if (blocked(c)) return false
         p.edit().putInt("tries", if (tries >= MAX_TRIES) 1 else tries + 1).putLong("at", now).apply()
         return true
     }

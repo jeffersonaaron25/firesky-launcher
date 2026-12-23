@@ -126,6 +126,7 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -184,7 +185,7 @@ val Outfit = FontFamily(
 @Composable
 fun T(
     text: String, size: Float, weight: Int = 400, alpha: Float = 1f, spacing: Float = 0f,
-    color: Color = Color.White, modifier: Modifier = Modifier, lines: Int = 1,
+    color: Color = Color.White, modifier: Modifier = Modifier, lines: Int = 1, centred: Boolean = false,
 ) {
     val z = LocalDz.current
     BasicText(
@@ -192,7 +193,7 @@ fun T(
         style = TextStyle(
             color = color.copy(alpha = color.alpha * alpha),
             fontSize = z.sp(size), fontFamily = Outfit, fontWeight = FontWeight(weight),
-            letterSpacing = spacing.em,
+            letterSpacing = spacing.em, textAlign = if (centred) TextAlign.Center else TextAlign.Unspecified,
         ),
         maxLines = lines, softWrap = lines > 1, overflow = TextOverflow.Ellipsis,
     )
@@ -850,7 +851,7 @@ private fun Screen(s: HomeState, act: Actions) {
         if (briefA > 0f) (s.brief ?: lastBrief)?.let { b ->
             val action = s.nextAction(tonight.firstOrNull())
             Box(Modifier.offset(z.d(72), z.d(176)).rising(300f, always = true).graphicsLayer { alpha = briefA }) {
-                BriefView(b, action.label)
+                BriefView(b, action.label, opens = action.card != null)
             }
             if (s.brief != null && !rising) LaunchedEffect(b.at, action.identity, s.backTick, s.wakeTick) {
                 // A press before the first visible frame, even if replayed later, is never a launch.
@@ -1303,11 +1304,11 @@ private fun Tile(
     // Focus scrolls the whole slot into view, leaving room on each side for the lift.
     val slot = if (dock) w + 12f else w
     val base = outer.size(z.d(slot), z.d(h)).zIndex(if (f) 2f else 0f).graphicsLayer { alpha = appear.value }
-    val movingSlot = if (moving) {
-        // Reordering a tile changes its position without changing focus.
+    val movingSlot = if (dock) {
+        // Reordering a tile, or an input appearing before it, changes its position without changing focus.
         val request = remember { BringIntoViewRequester() }
-        LaunchedEffect(step) { withFrameNanos { }; request.bringIntoView() }
-        Modifier.bringIntoViewRequester(request).semantics { stateDescription = "Moving" }
+        LaunchedEffect(step, moving) { if (f || moving) { withFrameNanos { }; request.bringIntoView() } }
+        Modifier.bringIntoViewRequester(request).then(if (moving) Modifier.semantics { stateDescription = "Moving" } else Modifier)
     } else Modifier
     val mod = (if (req != null) base.focusRequester(req) else base)
         .then(movingSlot)
@@ -1375,6 +1376,16 @@ internal fun TileOutline(shape: RoundedCornerShape, moving: Boolean = false) {
     Box(Modifier.fillMaxSize().border(z.d(3), ink, shape).border(z.d(4.5f), Color(0xBB041021), shape))
 }
 
+/** An input's name has no logo to go by, so it's as large as its longest word allows, beside the apps' logos. */
+internal fun inputSize(name: String): Float {
+    val longest = name.split(' ').maxOf { it.length }
+    return when {
+        name.length <= 9 -> .3f
+        name.length <= 16 && longest <= 9 -> .27f
+        else -> .22f
+    }
+}
+
 private fun bgFor(c: Card, app: AppEntry?): Brush = when (c.kind) {
     Kind.PS5, Kind.HDMI -> Brush.linearGradient(listOf(Color(0xFF0D3A8F), Color(0xFF00266B)))
     Kind.SETTINGS, Kind.ALL -> SolidColor(Color.Transparent)
@@ -1420,10 +1431,10 @@ private fun TileContent(c: Card, app: AppEntry?, h: Float, thumb: ImageBitmap? =
     }
     when (c.kind) {
         Kind.PS5, Kind.HDMI -> Box(Modifier.fillMaxSize()) {
-            Box(Modifier.align(Alignment.Center).padding(horizontal = z.d(h * .14f))) {
+            Box(Modifier.align(Alignment.Center).padding(horizontal = z.d(h * .1f))) {
                 val model = if (c.kind == Kind.PS5) Hdmi.modelOf(c.title) else null
                 if (model != null) T(model, h * .34f, 800, spacing = .02f)
-                else T(c.title, h * (if (c.title.length <= 8) .28f else .20f), 700, lines = 2)
+                else T(c.title, h * inputSize(c.title), 700, lines = 2, centred = true)
             }
             if (c.on != null) Box(
                 Modifier

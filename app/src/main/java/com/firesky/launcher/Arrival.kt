@@ -5,12 +5,16 @@ import android.os.SystemClock
 
 internal enum class WakeSource { UNKNOWN, REMOTE, HDMI, CAST, VOICE }
 
-// Fire OS varies by model. Accept explicit names only, never guess from a numeric reason,
-// a package resuming or a substring such as "broadcast".
+// Fire OS 7 names who asked, then what for: "android.server.hdmi:WAKE" for a console over HDMI, and
+// "android.policy:KEY" for the remote. Fire OS 8 names the reason itself. Accept explicit names only,
+// never guess from a numeric reason, a package resuming or a substring such as "broadcast".
 private val reasonName = Regex("""(?i)(?:reason|details)\s*[=:]\s*["']?([\w.:-]+)""")
 internal fun wakeSource(line: String): WakeSource {
     for (match in reasonName.findAll(line)) {
+        val asked = match.groupValues[1].substringBeforeLast(':', "").lowercase()
+        if (asked == "android.server.hdmi" || asked.startsWith("android.server.hdmi.")) return WakeSource.HDMI
         val value = match.groupValues[1].substringAfterLast(':').uppercase().removePrefix("WAKE_REASON_")
+        if (asked == "android.policy" && (value == "KEY" || value == "POWER")) return WakeSource.REMOTE
         when (value) {
             "HDMI", "HDMI_CEC", "HDMI-CEC" -> return WakeSource.HDMI
             "CAST", "CASTING" -> return WakeSource.CAST
@@ -26,7 +30,9 @@ internal fun skipWake(source: WakeSource, appStarted: Boolean) =
     source == WakeSource.HDMI || source == WakeSource.CAST || (source == WakeSource.VOICE && appStarted)
 
 /** One request on the main looper. A successful binder call alone doesn't mean an activity started.
- * The deadline is measured from the first request and never extended by retries. */
+ * The deadline is measured from the first request and never extended by retries. [allowed] is asked
+ * once: retries are the same attempt to open, so one slow wake can't use up the guard and leave the
+ * Home button doing nothing for the next few minutes. */
 internal class Arrival(
     private val handler: Handler,
     private val allowed: () -> Boolean,
@@ -55,7 +61,7 @@ internal class Arrival(
         val deadline = at + if (started) 5000 else 3000
         if (now >= deadline) return cancel()
         if (!started && attempts < 3) {
-            if (!allowed()) return cancel()
+            if (attempts == 0 && !allowed()) return cancel()
             request(++attempts)
         }
         if (active) handler.postAtTime(check, if (!started && attempts < 3) at + attempts * 950L else deadline)

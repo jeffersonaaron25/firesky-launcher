@@ -116,6 +116,8 @@ class BriefTest {
         rule.mainClock.advanceTimeBy(800)
         rule.onNodeWithText("Resume Harbour").assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
         assertEquals("t-w-one", s.first())
+        // OK opens something now, so the way home is named beside it.
+        rule.onNodeWithText("Go to home").assertExists()
         rule.onRoot().performKeyInput { advanceEventTime(100); pressKey(Key.DirectionCenter) }
         rule.mainClock.advanceTimeBy(200)
         assertEquals(listOf("t-w-one"), opened)

@@ -138,7 +138,7 @@ private fun <V : Any> Arriving(v: V?, content: @Composable (V) -> Unit) {
 
 /** Laid out where the home screen names a title, in the same type, so the home screen can take its place without a jolt. */
 @Composable
-fun BriefView(b: Brief.Text, action: String) {
+fun BriefView(b: Brief.Text, action: String, opens: Boolean = false) {
     val z = LocalDz.current
     Column {
         Box(Modifier.height(z.d(20))) { T(b.label.uppercase(), 14f, 600, .7f, .16f) }
@@ -168,10 +168,14 @@ fun BriefView(b: Brief.Text, action: String) {
         }
         // Merge the visible text into a single button announcement.
         Spacer(Modifier.height(z.d(40)))
-        Box(
-            Modifier.semantics(mergeDescendants = true) { role = Role.Button }
-                .widthIn(max = z.d(1130)).background(Color.White, RoundedCornerShape(z.d(14))).height(z.d(56)).padding(horizontal = z.d(28)),
-            contentAlignment = Alignment.Center,
-        ) { T(action, 21f, 600, color = Color(0xFF0B0E15)) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(z.d(24))) {
+            Box(
+                Modifier.semantics(mergeDescendants = true) { role = Role.Button }
+                    .widthIn(max = z.d(920)).background(Color.White, RoundedCornerShape(z.d(14))).height(z.d(56)).padding(horizontal = z.d(28)),
+                contentAlignment = Alignment.Center,
+            ) { T(action, 21f, 600, color = Color(0xFF0B0E15)) }
+            // Any key used to go home. Now that OK can open something, say how to get there instead.
+            if (opens) KeyHint("Back", "Go to home")
+        }
     }
 }

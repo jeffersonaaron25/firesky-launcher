@@ -28,6 +28,17 @@ class WakeTest {
         assertFalse(skip("broadcast"))
     }
 
+    /** The first line is a real one, from a TV running Fire OS 7. HDMI's comes from the same Android version. */
+    @Test fun fireOsSaysWhoAskedBeforeItSaysWhy() {
+        fun source(asked: String) = wakeSource("I/PowerManagerService( 3230): Waking up from sleep (uid=1000 reason=$asked)...")
+        assertEquals(WakeSource.REMOTE, source("android.policy:KEY"))
+        assertEquals(WakeSource.REMOTE, source("android.policy:POWER"))
+        assertEquals(WakeSource.HDMI, source("android.server.hdmi:WAKE"))
+        assertEquals(WakeSource.UNKNOWN, source("android.server.power:WAKE"))
+        assertEquals(WakeSource.UNKNOWN, source("com.example.hdmi:WAKE"))
+        assertEquals(WakeSource.HDMI, wakeSource("Waking up from Asleep (uid=1000, reason=WAKE_REASON_HDMI, details=android.server.hdmi:WAKE)..."))
+    }
+
     @Test fun aLateSignalCancelsPendingRiseAndTheSecondReportDoesNotReclaimIt() {
         val wake = WakeCycle()
         assertTrue(wake.claim())
@@ -82,12 +93,13 @@ class WakeTest {
         assertEquals(0, lifted)
     }
 
-    @Test fun silentStartStopsAtTheGuardAndBlackEndsWithinThreeSeconds() {
+    @Test fun aSilentStartGivesUpWithinThreeSecondsAndHomeStillWorks() {
         arrival.begin()
         advance(3000)
         assertEquals(3, tries)
         assertEquals(1, lifted)
-        assertFalse(Guard.mayTry(ctx))
+        // Three requests, but one attempt to open: the Home button isn't refused straight after.
+        assertTrue(Guard.mayTry(ctx))
         advance(8000)
         assertEquals(3, tries)
     }
@@ -111,7 +123,12 @@ class WakeTest {
     }
 
     @Test fun theGuardCanDeclineEvenTheInitialRequest() {
-        repeat(3) { assertTrue(Guard.mayTry(ctx)) }
+        repeat(3) {
+            // Looking doesn't count as trying.
+            assertFalse(Guard.blocked(ctx))
+            assertTrue(Guard.mayTry(ctx))
+        }
+        assertTrue(Guard.blocked(ctx))
         arrival.begin()
         advance(5000)
         assertEquals(0, tries)

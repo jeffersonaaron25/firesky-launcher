@@ -427,7 +427,13 @@ class HomeState {
         val strong = usualCard?.takeIf { habit.strong }
         val started = recent.filter { inProgress(it) }
         val first = started.firstOrNull { it.pkg == strong?.pkg } ?: strong ?: started.firstOrNull()
-        if (first != null) out.add(0, first)
+        if (first != null) {
+            // After setup, the music playing and a console that's on, which are happening now. An
+            // update can wait behind what you came to watch.
+            val update = out.firstOrNull { it.kind == Kind.UPDATE }?.also(out::remove)
+            out += first
+            update?.let { out += it }
+        }
         out += recent.filterNot { it === first || (it.key == "t-resume" && it.pkg == strong?.pkg) }
         out += fresh.distinctBy { it.key }
         if (strong == null && usualCard != null && continuing.isEmpty() && going.none { it.first.pkg == usualCard.pkg }) {

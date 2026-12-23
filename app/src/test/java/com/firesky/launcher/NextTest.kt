@@ -56,6 +56,22 @@ class NextTest {
         assertEquals("Go to home", s.nextAction().label)
     }
 
+    @Test fun aHabitComesAfterWhatsHappeningNowAndBeforeAnUpdate() {
+        s.usual = Usage.Usual("a", "Most evenings", true)
+        s.homeReady = false
+        assertEquals(listOf("t-setup", "t-usual"), s.tonight().map { it.key })
+        assertEquals("Go to home", s.nextAction().label)
+        s.homeReady = true
+        s.hdmi = Hdmi.Inputs(true, listOf(Hdmi.Dev("PlayStation 5", 2, true)))
+        assertEquals(listOf("t-ps5", "t-usual"), s.tonight().map { it.key })
+        assertEquals("Switch to PlayStation 5", s.nextAction().label)
+        // A console in standby, or one that doesn't say, never takes the lead.
+        for (on in listOf(false, null)) {
+            s.hdmi = Hdmi.Inputs(true, listOf(Hdmi.Dev("PlayStation 5", 2, on)))
+            assertEquals("Open A", s.nextAction().label)
+        }
+    }
+
     @Test fun aWeakHabitStaysAFallbackAndAnUnnamedResumeIsNeverAutoChosen() {
         s.usual = Usage.Usual("a", "Most evenings")
         assertEquals("t-usual", s.first())

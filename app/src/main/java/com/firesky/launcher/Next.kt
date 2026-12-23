@@ -19,6 +19,8 @@ internal fun HomeState.nextAction(first: Card? = tonight().firstOrNull()): NextA
     val home = NextAction("Go to home")
     if (!choosing) return home
     val c = first ?: return home
+    // A console that says it's on leads Home already, so the brief offers the same.
+    if ((c.kind == Kind.PS5 || c.kind == Kind.HDMI) && c.on == true) return NextAction("Switch to ${c.title}", c)
     val service = app(c.pkg)?.label ?: return home
     if (c.kind == Kind.USUAL && usual?.strong == true && usual?.pkg == c.pkg) return NextAction("Open $service", c)
     if (!inProgress(c)) return home
