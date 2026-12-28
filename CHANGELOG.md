@@ -9,6 +9,13 @@ put on a TV between releases (1.2.1, 1.2.2), which the next release always repla
 Before tagging a release, rename **Unreleased** to its version and date, like `## 1.2.0 - 2026-11-20`.
 The release workflow publishes that section as the release notes, and stops if it has none.
 
+## 1.15.0 - 2026-12-28
+
+- Titles in Finish by stay steady as you browse
+- Find Not tonight and Not interested in a shorter menu
+- Choose Seen it on the info page to rate a title
+- Keep your place on Home after Not interested or Seen it
+
 ## 1.14.0 - 2026-12-23
 
 - Press OK on the brief to open your usual app or carry on watching

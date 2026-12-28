@@ -162,6 +162,8 @@ interface Actions {
     fun trailer(c: Card, link: String) {}
     /** The full-size picture for a title's page. Null leaves the card's own smaller one. */
     suspend fun art(c: Card): ImageBitmap? = null
+    /** Memory only. A rejected image is a known text choice, distinct from a cache miss. */
+    fun cachedLogo(path: String): Logo = Logo.Unloaded
     /** A title's own lettering, from its TMDB [path]. Null keeps the name in type. */
     suspend fun logo(path: String, cachedOnly: Boolean = false): ImageBitmap? = null
 }
@@ -417,8 +419,6 @@ private fun pick(s: HomeState, act: Actions, m: TileMenu) {
             s.finishBy = FinishBy(s.choices(), System.currentTimeMillis())
         }
         MenuAct.HIDE, MenuAct.HIDE_CARD, MenuAct.NOT_INTERESTED -> s.hide(c, s.after(c))
-        MenuAct.LIKED -> s.seenIt(c, true, s.after(c))
-        MenuAct.DISLIKED -> s.seenIt(c, false, s.after(c))
         MenuAct.RESET -> s.resetDock()
         MenuAct.AMAZON -> act.amazonHome()
         MenuAct.FIRESKY -> { s.settingsIndex = 0; s.settings = true }

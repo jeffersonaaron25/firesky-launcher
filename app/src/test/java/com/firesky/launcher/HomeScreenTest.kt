@@ -461,9 +461,9 @@ class HomeScreenTest {
         assertEquals(3, s.tonight().count { it.kind == Kind.TITLE })
     }
 
-    @Test fun notTonightSelectsThePickThatTakesItsPlaceEvenFromAnotherService() {
-        // Services take turns in the row, so the card after the pick can fold away behind More
-        // while the same service's next title takes the pick's place.
+    /** Services take turns in the row, so the card after the pick can fold away behind More
+     * while the same service's next title takes the pick's place. */
+    private fun removingThePickKeepsTheRowShort(remove: () -> Unit) {
         s.titles = listOf(
             Tmdb.Item(1, false, "Show 1", true, "com.netflix.ninja", "/b1.jpg", 99.0, null),
             Tmdb.Item(3, false, "Show 3", true, "com.netflix.ninja", "/b3.jpg", 97.0, null),
@@ -474,9 +474,31 @@ class HomeScreenTest {
         press(Key.DirectionRight)
         assertEquals("t-title:t1", s.focusAt)
         assertEquals(listOf("t-title:t1", "t-title:t2", "t-title:t3"), s.tonight().drop(1).map { it.key })
-        chooseOption("Not tonight")
+        val short = s.rows[1].size
+        remove()
+        settle()
         assertEquals("t-title:t3", s.rows[1].last().key)
         assertEquals("t-title:t3", s.focusAt)
+        assertEquals(short, s.rows[1].size)
+        assertFalse(s.browsing)
+    }
+
+    @Test fun notTonightSelectsThePickThatTakesItsPlaceEvenFromAnotherService() =
+        removingThePickKeepsTheRowShort { chooseOption("Not tonight") }
+
+    @Test fun notInterestedSelectsThePickThatTakesItsPlace() =
+        removingThePickKeepsTheRowShort { chooseOption("Not interested") }
+
+    @Test fun seenItSelectsThePickThatTakesItsPlace() = removingThePickKeepsTheRowShort {
+        s.details = mapOf("title:t1" to Details.Info("title:t1", "Show 1", "", "", "", "",
+            emptyList(), 0.0, 0, emptyList(), "", null, minutes = 20))
+        settle()
+        press(Key.DirectionCenter)
+        repeat(2) { press(Key.DirectionRight) }
+        press(Key.DirectionCenter)
+        assertTrue(s.detail!!.asking)
+        press(Key.DirectionCenter)
+        assertEquals(setOf("title:t1"), s.saidCards)
     }
 
     @Test fun finishByWillNotPromiseAWholeSeasonFitsUsingItsAverage() {
@@ -742,12 +764,14 @@ class HomeScreenTest {
         s.relearn = { relearned++ }
         suggestions()
         val card = s.tonight().first { it.kind == Kind.TITLE }
-        s.openMenu(card)
-        assertEquals(listOf(MenuAct.FINISH_BY, MenuAct.NOT_TONIGHT, MenuAct.NOT_INTERESTED, MenuAct.LIKED, MenuAct.DISLIKED), s.menu!!.items)
-        // Seen it, liked it.
-        repeat(s.menu!!.items.indexOf(MenuAct.LIKED)) { press(Key.DirectionDown) }
+        press(Key.DirectionRight)
+        press(Key.DirectionCenter)
+        repeat(2) { press(Key.DirectionRight) }
+        press(Key.DirectionCenter)
+        assertEquals(listOf(DetailAct.LIKED, DetailAct.DISLIKED), s.detail!!.acts)
         press(Key.DirectionCenter); settle()
-        assertNull(s.menu)
+        assertNull(s.detail)
+        assertEquals("t-title:t2", s.focusAt)
         assertTrue(s.tonight().none { it.key == card.key })
         assertTrue(card.hideId in s.saidCards)
         assertFalse(card.hideId in s.hiddenCards)
@@ -757,6 +781,7 @@ class HomeScreenTest {
         val until = SystemClock.uptimeMillis() + 3000
         while (card.hideId !in Taste.said(ctx) && SystemClock.uptimeMillis() < until) Thread.sleep(20)
         assertTrue(card.hideId in Taste.said(ctx))
+        assertEquals(1, Taste.all(ctx).single { it.key == card.hideId }.said)
         // Not interested hides the next one, and counts against it.
         val next = s.tonight().first { it.kind == Kind.TITLE }
         s.openMenu(next)

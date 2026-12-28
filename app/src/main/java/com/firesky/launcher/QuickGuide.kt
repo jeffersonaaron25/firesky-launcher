@@ -95,7 +95,7 @@ internal fun QuickGuide(fromHome: Boolean, glance: Boolean) {
             T("Your remote at a glance", 54f, 600, spacing = -.025f)
             Spacer(Modifier.height(z.d(38)))
             GuideRow(gold, "See title info",
-                "Press OK again to watch, or move right for more options.")
+                "Press OK again to watch, or move right to save or rate it.")
             GuideRow(mint, "Play or resume",
                 "Some services open the title page or the app instead.", RemoteSymbol.PLAY_PAUSE)
             GuideRow(lilac, "See options for a tile",

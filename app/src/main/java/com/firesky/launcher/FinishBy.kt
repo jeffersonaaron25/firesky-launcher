@@ -58,7 +58,7 @@ internal fun HomeState.choices(): List<Choice> {
     }
 }
 
-private const val MAX_CHOICES = 32
+internal const val MAX_CHOICES = 32
 
 /** A fixed set of quarter-hours, even across midnight. The clock advancing must never shift
  * a time under the remote, or silently switch a highlighted title to a different one. */
@@ -78,6 +78,8 @@ internal class FinishBy(private val options: List<Choice>, now: Long, restoreDea
     var selected by mutableStateOf(options.firstOrNull { it.fits(now, deadline) })
         private set
     var armed: Key? = null
+    // Returning from Info or rechecking a changed match isn't a new opening.
+    var opening = restoreDeadline == null
 
     fun later(now: Long) = shortest?.let { ms -> times.indexOfFirst { it - now >= ms + BUFFER }.takeIf { it > index } }
 
@@ -101,22 +103,34 @@ internal class FinishBy(private val options: List<Choice>, now: Long, restoreDea
         if (selected?.fits(now, deadline) != true) selected = options.firstOrNull { it.fits(now, deadline) }
     }
 
-    fun cycle(now: Long, previous: Boolean = false): Boolean {
-        armed = null
-        val pick = selected ?: return false
+    /** Browsing and warming must agree, including wraparound and skipped long films. */
+    private fun neighbour(now: Long, previous: Boolean): Choice? {
+        val pick = selected ?: return null
         val by = deadline
-        if (!pick.fits(now, by)) return false
+        if (!pick.fits(now, by)) return null
         val step = if (previous) -1 else 1
         var i = options.indexOf(pick)
         repeat(options.size - 1) {
             i = (i + step + options.size) % options.size
             val next = options[i]
-            if (next.fits(now, by)) {
-                selected = next
-                return true
-            }
+            if (next.fits(now, by)) return next
         }
-        return false
+        return null
+    }
+
+    /** What the next press can bring up, soonest needed first: this match, the ones either side of it, and
+     * the one at the next time offered. That can be hours on, as few films fit the first times. */
+    fun nearby(now: Long): List<Choice> {
+        val here = selected?.takeIf { it.fits(now, deadline) }
+        fun at(i: Int) = times.getOrNull(i)?.let { by -> here?.takeIf { it.fits(now, by) } ?: options.firstOrNull { it.fits(now, by) } }
+        return listOfNotNull(here, neighbour(now, previous = false), neighbour(now, previous = true),
+            later(now)?.takeIf { here == null }?.let(::at), at(index + 1), at(index - 1)).distinct()
+    }
+
+    fun cycle(now: Long, previous: Boolean = false): Boolean {
+        armed = null
+        selected = neighbour(now, previous) ?: return false
+        return true
     }
 
     /** Recheck progress and provider before showing Info or playing. A replacement

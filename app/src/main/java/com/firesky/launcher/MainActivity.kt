@@ -642,9 +642,12 @@ class MainActivity : ComponentActivity(), Actions {
     }
 
     /** Lettering read recently, so going back to a page doesn't read it again. */
-    private val logos = object : LinkedHashMap<String, ImageBitmap?>(16, .75f, true) {
-        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, ImageBitmap?>) = size > 12
-    }
+    private val logos = LogoCache()
+    /** Finish by reads one at a time. Only from disk: a download has no time limit, and behind one
+     * that's stuck, no title there would get its lettering. */
+    private val logoReader = Dispatchers.IO.limitedParallelism(1)
+
+    override fun cachedLogo(path: String) = logos[path]
 
     private fun logoName(path: String) = "logo-" + path.trimStart('/')
 
@@ -652,15 +655,19 @@ class MainActivity : ComponentActivity(), Actions {
      * A title's lettering, kept clear so it sits on the picture. Lettering that's mostly dark would
      * vanish against the dark side of the page, so that keeps the name in type instead.
      */
-    override suspend fun logo(path: String, cachedOnly: Boolean): ImageBitmap? = withContext(Dispatchers.IO) {
-        synchronized(logos) { if (logos.containsKey(path)) return@withContext logos[path] }
+    override suspend fun logo(path: String, cachedOnly: Boolean): ImageBitmap? = withContext(if (cachedOnly) logoReader else Dispatchers.IO) {
+        when (val logo = logos[path]) {
+            is Logo.Ready -> return@withContext logo.image
+            Logo.Text -> return@withContext null
+            Logo.Unloaded -> Unit
+        }
         // The chooser can run before prefetch finishes. A miss mustn't block the title page later.
         val file = if (cachedOnly) Tmdb.cachedArt(this@MainActivity, logoName(path))
             else Tmdb.fetch(this@MainActivity, LOGO_URL + path, logoName(path))
         if (file == null) return@withContext null
         val got = runCatching { BitmapFactory.decodeFile(file.path) }.getOrNull()
             ?.takeIf { Tmdb.light(it) }?.asImageBitmap()
-        synchronized(logos) { logos[path] = got }
+        logos[path] = got
         got
     }
 

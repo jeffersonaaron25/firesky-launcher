@@ -90,6 +90,10 @@ class QuickGuideTest {
         expect("Menu", 0)
         expect("Hold Menu", 0)
         expect("Hold")
+        // Each line stays a single line, so the page can be taken in at a glance.
+        val lines = listOf("Press OK again to watch, or move right to save or rate it.", "Holding OK works too. Try Finish by or Not tonight.",
+            "Some services open the title page or the app instead.").map { rule.onAllNodesWithText(it).fetchSemanticsNodes().single().size.height }
+        assertEquals("A line wraps: $lines", 1, lines.toSet().size)
         rule.onAllNodesWithContentDescription("Play/Pause").assertCountEquals(1)
         rule.onAllNodesWithContentDescription("Menu").assertCountEquals(2)
     }

@@ -18,8 +18,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,6 +39,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
 
 /** A still illustration for episodes. Both sizes use the same 16:9 composition. */
 internal fun Modifier.episodeSky() = drawWithCache {
@@ -64,17 +70,50 @@ private fun HomeState.thumbnail(c: Card, key: String?): ImageBitmap? {
     return thumbs[c.key] ?: key?.let { thumbs["t-$it"] }
 }
 
+/** Take a snapshot per visit, independent of later metadata, cache fills and clock ticks.
+ * Only the opening match can be blank, with a separate deadline so a slow read can finish. */
 @Composable
-private fun PreviewTitle(c: Card, path: String?, act: Actions) {
-    val z = LocalDz.current
-    // A new choice starts with its own name. Changing the time quickly doesn't decode a run of logos.
-    val logo = if (path == null) null else key(c.key, path) {
-        val image by produceState<ImageBitmap?>(null) {
-            delay(180)
-            value = act.logo(path, cachedOnly = true)
-        }
-        image
+private fun previewLogo(s: HomeState, f: FinishBy, now: Long, act: Actions): Logo {
+    fun path(choice: Choice) = s.detailKey(choice.card)?.let(s.details::get)?.logo
+    val pick = f.selected
+    val opening = f.opening
+    SideEffect { f.opening = false }
+    val initialPath = remember(f, pick) { pick?.let(::path) }
+    var form by remember(f, pick) {
+        val cached = initialPath?.let(act::cachedLogo) ?: Logo.Text
+        mutableStateOf(if (cached == Logo.Unloaded && !opening) Logo.Text else cached)
     }
+    if (form == Logo.Unloaded) LaunchedEffect(f, pick) {
+        delay(130) // Leave a frame for the text to draw within 150 ms.
+        if (form == Logo.Unloaded) form = Logo.Text
+    }
+
+    // One reader per open chooser. Let an in-flight decode finish, then skip obsolete
+    // neighbours. Only background work waits for a pause in key repeats.
+    val wanted by rememberUpdatedState(f.index to f.nearby(now).mapNotNull(::path).distinct())
+    LaunchedEffect(f, act) {
+        var first = opening
+        snapshotFlow { wanted }.conflate().collect { request ->
+            if (!first) delay(120)
+            first = false
+            for (path in request.second) {
+                if (request != wanted) break
+                val image = when (val cached = act.cachedLogo(path)) {
+                    Logo.Unloaded -> act.logo(path, cachedOnly = true)
+                    is Logo.Ready -> cached.image
+                    Logo.Text -> null
+                }
+                // Only the first visit's reserved space can still take a result.
+                if (path == initialPath && form == Logo.Unloaded) form = image?.let(Logo::Ready) ?: Logo.Text
+            }
+        }
+    }
+    return form
+}
+
+@Composable
+private fun PreviewTitle(c: Card, logo: Logo) {
+    val z = LocalDz.current
     val long = c.title.length > 26
     val size = when {
         long -> 41f
@@ -82,14 +121,17 @@ private fun PreviewTitle(c: Card, path: String?, act: Actions) {
         else -> 62f
     }
     Box(Modifier.height(z.d(if (long) 104 else 84)), contentAlignment = Alignment.CenterStart) {
-        if (logo != null) TitleLogo(logo, c.title, 480f, 78f)
-        else T(c.title, size, 600, spacing = -.03f, lines = if (long) 2 else 1)
+        when (logo) {
+            is Logo.Ready -> TitleLogo(logo.image, c.title, 480f, 78f)
+            Logo.Text -> T(c.title, size, 600, spacing = -.03f, lines = if (long) 2 else 1)
+            Logo.Unloaded -> Unit
+        }
     }
 }
 
 /** Just enough to choose. The runtime always belongs to this choice, never to the show's overview. */
 @Composable
-private fun MatchPreview(s: HomeState, pick: Choice, end: Long, act: Actions, warm: Color) {
+private fun MatchPreview(s: HomeState, pick: Choice, end: Long, logo: Logo, warm: Color) {
     val z = LocalDz.current
     val c = pick.card
     val key = s.detailKey(c)
@@ -110,7 +152,7 @@ private fun MatchPreview(s: HomeState, pick: Choice, end: Long, act: Actions, wa
         Column(Modifier.weight(1f)) {
             T(tags.joinToString("  ·  "), 22f, 500, color = warm)
             Spacer(Modifier.height(z.d(6)))
-            PreviewTitle(c, info?.logo, act)
+            PreviewTitle(c, logo)
             Spacer(Modifier.height(z.d(6)))
             T("$mins min$left  ·  Ends around ${timeAt(end)}", 26f, 500)
             if (story.isNotBlank()) {
@@ -135,6 +177,7 @@ private fun MatchPreview(s: HomeState, pick: Choice, end: Long, act: Actions, wa
 internal fun FinishByScreen(s: HomeState, f: FinishBy, now: Long, act: Actions) {
     val z = LocalDz.current
     val pick = f.selected
+    val logo = previewLogo(s, f, now, act)
     val end = pick?.let { now + it.ms }
     val later = f.later(now)
     val dark = Color(0xFF10182B)
@@ -151,7 +194,7 @@ internal fun FinishByScreen(s: HomeState, f: FinishBy, now: Long, act: Actions) 
         }
         Column(Modifier.align(Alignment.CenterStart).padding(bottom = z.d(if (pick == null) 44 else 88))) {
             if (pick != null && end != null) {
-                MatchPreview(s, pick, end, act, warm)
+                MatchPreview(s, pick, end, logo, warm)
                 Spacer(Modifier.height(z.d(16)))
             } else {
                 T("Tonight", 25f, 500, color = warm)

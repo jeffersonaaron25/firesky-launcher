@@ -144,16 +144,16 @@ class DetailKeysTest {
         assertEquals("t-title:t1", s.current)
         press(Key.DirectionCenter); settle()
         assertEquals("Show 1", s.detail!!.info.title)
-        assertEquals(listOf(DetailAct.PLAY, DetailAct.TRAILER, DetailAct.SAVE, DetailAct.LIKED, DetailAct.DISLIKED, DetailAct.HIDE), s.detail!!.acts)
+        assertEquals(listOf(DetailAct.PLAY, DetailAct.TRAILER, DetailAct.SAVE, DetailAct.SEEN), s.detail!!.acts)
         assertTrue(opened.isEmpty())
         rule.onAllNodesWithText("What Show 1 is about.").assertCountEquals(1)
         // This link is to the title, so we can say where it opens but can't promise playback.
         expectPageAction("View on Netflix")
         assertFalse(s.plain)
-        // All six buttons fit across the screen, the last included.
+        // All four buttons fit across the screen, the last included.
         val screen = rule.onRoot().fetchSemanticsNode().size.width
-        val last = rule.onAllNodesWithText("Not interested").fetchSemanticsNodes().single().boundsInRoot
-        assertTrue("Not interested ends at ${last.right} of $screen", last.right <= screen)
+        val last = rule.onAllNodesWithText("Seen it").fetchSemanticsNodes().single().boundsInRoot
+        assertTrue("Seen it ends at ${last.right} of $screen", last.right <= screen)
     }
 
     /** The title's own lettering takes the place of its name on the page, where TMDB has one that reads. */
@@ -344,7 +344,7 @@ class DetailKeysTest {
         press(Key.DirectionLeft)
         assertEquals(0, s.detail!!.index)
         repeat(7) { press(Key.DirectionRight) }
-        assertEquals(5, s.detail!!.index)
+        assertEquals(3, s.detail!!.index)
         // The arrows are the page's while it's open: the card under it hasn't changed.
         assertEquals("t-title:t1", s.current)
     }
@@ -352,7 +352,7 @@ class DetailKeysTest {
     @Test fun aTitleWithNoTrailerHasNoTrailerButton() {
         toTitle(2)
         press(Key.DirectionCenter); settle()
-        assertEquals(listOf(DetailAct.PLAY, DetailAct.SAVE, DetailAct.LIKED, DetailAct.DISLIKED, DetailAct.HIDE), s.detail!!.acts)
+        assertEquals(listOf(DetailAct.PLAY, DetailAct.SAVE, DetailAct.SEEN), s.detail!!.acts)
         rule.onAllNodesWithText("Trailer").assertCountEquals(0)
     }
 
@@ -361,23 +361,122 @@ class DetailKeysTest {
         settle()
         toTitle(1)
         press(Key.DirectionCenter); settle()
-        assertEquals(listOf(DetailAct.PLAY, DetailAct.SAVE, DetailAct.LIKED, DetailAct.DISLIKED, DetailAct.HIDE), s.detail!!.acts)
+        assertEquals(listOf(DetailAct.PLAY, DetailAct.SAVE, DetailAct.SEEN), s.detail!!.acts)
     }
 
-    @Test fun hidingFromThePageTakesTheCardAway() {
+    private fun selectSeen() {
         toTitle(1)
         press(Key.DirectionCenter); settle()
         repeat(3) { press(Key.DirectionRight) }
-        press(Key.DirectionCenter); settle()
+        val page = s.detail!!
+        assertEquals(DetailAct.SEEN, page.acts[page.index])
+    }
+
+    private fun expectQuestion() {
+        assertEquals(listOf(DetailAct.LIKED, DetailAct.DISLIKED), s.detail!!.acts)
+        expectPageAction("Liked it")
+        expectPageAction("Didn't like it")
+        rule.onAllNodesWithText("Save for later").assertCountEquals(0)
+        assertTrue(s.saidCards.isEmpty() && s.hiddenCards.isEmpty() && opened.isEmpty())
+    }
+
+    @Test fun backFromTheQuestionKeepsSeenItSelectedAndPlayStillWorks() {
+        selectSeen()
+        press(Key.DirectionCenter)
+        press(Key.DirectionRight)
+        expectQuestion()
+        assertEquals(1, s.detail!!.index)
+        press(Key.Back)
+        val page = s.detail!!
+        assertEquals(DetailAct.SEEN, page.acts[page.index])
+        assertTrue(s.saidCards.isEmpty())
+        press(Key.Enter)
+        expectQuestion()
+        press(Key.MediaPlayPause)
+        assertEquals(listOf("t-title:t1"), opened)
+        assertTrue(s.saidCards.isEmpty())
+    }
+
+    @Test fun dislikeRemovesTheSaveAndMovesToTheNextTile() {
+        selectSeen()
+        press(Key.DirectionLeft)
+        press(Key.Enter)
+        assertTrue("title:t1" in s.saved)
+        press(Key.DirectionRight)
+        press(Key.Enter)
+        press(Key.DirectionRight)
+        press(Key.Enter); settle()
         assertNull(s.detail)
-        assertTrue(s.tonight().none { it.key == "t-title:t1" })
-        assertTrue(opened.isEmpty())
+        assertEquals(setOf("title:t1"), s.saidCards)
+        assertTrue(s.saved.isEmpty() && s.hiddenCards.isEmpty())
+        assertEquals("Noted: Show 1 wasn't for you", s.toast)
+        assertEquals("t-title:t2", s.focusAt)
+    }
+
+    @Test fun heldOkCannotAnswerTheQuestionItOpensOrRateByRepeating() {
+        selectSeen()
+        repeat(2) {
+            rule.onRoot().performKeyInput {
+                keyDown(Key.DirectionCenter)
+                advanceEventTime(800)
+                keyUp(Key.DirectionCenter)
+            }
+            settle()
+            expectQuestion()
+        }
+        press(Key.Back)
+        press(Key.Back); settle()
+        assertNull(s.detail)
+        assertEquals("t-title:t1", s.focusAt)
+    }
+
+    @Test fun aDoubleOkQueuedBeforeTheQuestionAppearsDoesNotRate() {
+        selectSeen()
+        rule.onRoot().performKeyInput {
+            pressKey(Key.Enter)
+            pressKey(Key.Enter)
+        }
+        settle()
+        expectQuestion()
+        press(Key.Enter); settle()
+        assertEquals(setOf("title:t1"), s.saidCards)
+        assertEquals("t-title:t2", s.focusAt)
+    }
+
+    /** A busy TV can take a few frames to redraw after Right. OK pressed in that time was meant for the answer
+     * it moved to: the question was already up, and only its highlight moved. */
+    @Test fun movingToTheOtherAnswerDoesNotIgnoreAQuickOk() {
+        selectSeen()
+        press(Key.Enter); settle()
+        expectQuestion()
+        val moved = s.detail!!.at(1)
+        val now = android.os.SystemClock.uptimeMillis()
+        fun ok(at: Long, action: Int) = androidx.compose.ui.input.key.KeyEvent(
+            android.view.KeyEvent(now, at, action, android.view.KeyEvent.KEYCODE_DPAD_CENTER, 0))
+        assertFalse(moved.answer(ok(now, android.view.KeyEvent.ACTION_DOWN)))
+        moved.shown() // The redraw, while OK is still down.
+        assertTrue(moved.answer(ok(now + 60, android.view.KeyEvent.ACTION_UP)))
+    }
+
+    @Test fun aTrailerComingInWhileAnsweringKeepsTheQuestionAndSelection() {
+        toTitle(3)
+        press(Key.Enter)
+        repeat(2) { press(Key.DirectionRight) }
+        press(Key.Enter)
+        press(Key.DirectionRight)
+        s.details += "title:t3" to info(3, "third")
+        settle()
+        expectQuestion()
+        assertEquals(1, s.detail!!.index)
+        press(Key.Back)
+        assertEquals(3, s.detail!!.index)
+        assertEquals(DetailAct.SEEN, s.detail!!.acts.last())
     }
 
     @Test fun theOptionsMenuKeepsOnlyTheExtraActions() {
         toTitle(1)
         press(Key.Menu); settle()
-        assertEquals(listOf(MenuAct.FINISH_BY, MenuAct.NOT_TONIGHT, MenuAct.NOT_INTERESTED, MenuAct.LIKED, MenuAct.DISLIKED), s.menu!!.items)
+        assertEquals(listOf(MenuAct.FINISH_BY, MenuAct.NOT_TONIGHT, MenuAct.NOT_INTERESTED), s.menu!!.items)
         press(Key.Back)
         assertEquals("t-title:t1", s.current)
         assertTrue(opened.isEmpty())
@@ -411,7 +510,7 @@ class DetailKeysTest {
         settle()
         rule.onAllNodesWithText("What Show 3 is about.").assertCountEquals(1)
         val page = s.detail!!
-        assertEquals(DetailAct.LIKED, page.acts[page.index])
+        assertEquals(DetailAct.SEEN, page.acts[page.index])
         press(Key.MediaPlayPause)
         assertEquals(listOf("t-title:t3"), opened)
     }
