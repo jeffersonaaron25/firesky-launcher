@@ -78,6 +78,8 @@ internal class FinishBy(private val options: List<Choice>, now: Long, restoreDea
     var selected by mutableStateOf(options.firstOrNull { it.fits(now, deadline) })
         private set
     var armed: Key? = null
+    // Returning from Info or rechecking a changed match isn't a new opening.
+    var opening = restoreDeadline == null
 
     fun later(now: Long) = shortest?.let { ms -> times.indexOfFirst { it - now >= ms + BUFFER }.takeIf { it > index } }
 
@@ -101,22 +103,28 @@ internal class FinishBy(private val options: List<Choice>, now: Long, restoreDea
         if (selected?.fits(now, deadline) != true) selected = options.firstOrNull { it.fits(now, deadline) }
     }
 
-    fun cycle(now: Long, previous: Boolean = false): Boolean {
-        armed = null
-        val pick = selected ?: return false
+    /** Browsing and warming must agree, including wraparound and skipped long films. */
+    private fun neighbour(now: Long, previous: Boolean): Choice? {
+        val pick = selected ?: return null
         val by = deadline
-        if (!pick.fits(now, by)) return false
+        if (!pick.fits(now, by)) return null
         val step = if (previous) -1 else 1
         var i = options.indexOf(pick)
         repeat(options.size - 1) {
             i = (i + step + options.size) % options.size
             val next = options[i]
-            if (next.fits(now, by)) {
-                selected = next
-                return true
-            }
+            if (next.fits(now, by)) return next
         }
-        return false
+        return null
+    }
+
+    fun nearby(now: Long) = listOfNotNull(selected?.takeIf { it.fits(now, deadline) },
+        neighbour(now, previous = false), neighbour(now, previous = true)).distinct()
+
+    fun cycle(now: Long, previous: Boolean = false): Boolean {
+        armed = null
+        selected = neighbour(now, previous) ?: return false
+        return true
     }
 
     /** Recheck progress and provider before showing Info or playing. A replacement

@@ -162,6 +162,8 @@ interface Actions {
     fun trailer(c: Card, link: String) {}
     /** The full-size picture for a title's page. Null leaves the card's own smaller one. */
     suspend fun art(c: Card): ImageBitmap? = null
+    /** Memory only. A rejected image is a known text choice, distinct from a cache miss. */
+    fun cachedLogo(path: String): Logo = Logo.Unloaded
     /** A title's own lettering, from its TMDB [path]. Null keeps the name in type. */
     suspend fun logo(path: String, cachedOnly: Boolean = false): ImageBitmap? = null
 }

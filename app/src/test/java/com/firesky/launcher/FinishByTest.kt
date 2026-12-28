@@ -100,6 +100,19 @@ class FinishByTest {
         assertTrue(s.choices().isEmpty())
     }
 
+    @Test fun warmingWrapsAndSkipsAnythingThatWontFitTheSelectedTime() {
+        val choices = listOf(20, 60, 30, 10, 70).map { length ->
+            Choice(Card("test-$length", Kind.TITLE, "service", "", "Film", "", Color.Blue), length * 60_000L)
+        }
+        val f = FinishBy(choices, evening)
+        assertEquals(listOf(choices[0], choices[2], choices[3]), f.nearby(evening))
+        f.choose(3, evening)
+        assertEquals(listOf(choices[0], choices[1], choices[3]), f.nearby(evening))
+        f.cycle(evening, previous = true)
+        assertEquals(listOf(choices[3], choices[0], choices[2]), f.nearby(evening))
+        assertTrue(f.nearby(f.deadline).isEmpty())
+    }
+
     @Test fun exactBoundaryIncludesThreeMinutesToGetStartedButNeverRoundsDown() {
         s.watching = listOf(episode("a", 180_000, 3_000_000))
         val f = FinishBy(s.choices(), evening)

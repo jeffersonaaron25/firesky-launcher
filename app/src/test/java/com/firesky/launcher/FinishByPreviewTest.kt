@@ -3,6 +3,7 @@ package com.firesky.launcher
 import android.content.Intent
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
+import kotlinx.coroutines.delay
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -38,6 +40,9 @@ class FinishByPreviewTest {
         apps = listOf(AppEntry("service", "Orchard", Intent(), null, null, Color.Gray))
     }
     private val logos = mutableListOf<String>()
+    private val memory = LogoCache()
+    private var loadMs = 0L
+    private var active = 0
     private val act = object : Actions {
         override fun open(c: Card) = error("Unexpected launch")
         override fun amazonHome() {}
@@ -45,9 +50,17 @@ class FinishByPreviewTest {
             check(s.detail?.card == c) { "The preview must use the card thumbnail" }
             return null
         }
-        override suspend fun logo(path: String, cachedOnly: Boolean) = picture(android.graphics.Color.WHITE).also {
+        override fun cachedLogo(path: String) = memory[path]
+        override suspend fun logo(path: String, cachedOnly: Boolean): ImageBitmap? {
             assertTrue("Browsing must not download lettering", cachedOnly)
-            logos += path
+            assertEquals("Only one decode at a time", 0, active)
+            active++
+            try {
+                logos += path
+                delay(loadMs)
+                val color = if (path == "/second") android.graphics.Color.YELLOW else android.graphics.Color.WHITE
+                return picture(color).also { memory[path] = it }
+            } finally { active-- }
         }
     }
 
@@ -139,20 +152,139 @@ class FinishByPreviewTest {
         assertTrue(service.right < position.left && position.bottom < bounds("to spare").top)
     }
 
-    @Test fun onlyTheSettledTitleGetsLetteringAndItNeverLeaksIntoTheNextChoice() {
+    private fun frame(key: Key) {
+        rule.onRoot().performKeyInput { keyDown(key); keyUp(key) }
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeByFrame()
+    }
+
+    private fun logoOnly(name: String) {
+        rule.onAllNodesWithContentDescription(name).assertCountEquals(1)
+        rule.onAllNodesWithText(name).assertCountEquals(0)
+    }
+
+    private fun textOnly(name: String) {
+        rule.onAllNodesWithText(name).assertCountEquals(1)
+        rule.onAllNodesWithContentDescription(name).assertCountEquals(0)
+    }
+
+    @Test fun warmedLetteringIsThereOnTheFirstFrameAndNeverLeaksIntoTheNextChoice() {
         film(1, "First", "First story.", "/first")
         film(2, "Second", "Second story.", "/second")
         show()
-        press(Key.DirectionDown)
+        rule.mainClock.advanceTimeBy(300)
+        assertEquals(listOf("/first", "/second"), logos)
+        logoOnly("First")
+        for ((key, name) in listOf(Key.DirectionDown to "Second", Key.DirectionUp to "First")) {
+            frame(key)
+            repeat(5) {
+                logoOnly(name)
+                val image = rule.onAllNodesWithContentDescription(name).fetchSemanticsNodes().single().boundsInRoot.center
+                val pixel = rule.onRoot().captureToImage().toPixelMap()[image.x.toInt(), image.y.toInt()]
+                assertEquals("Wrong artwork for $name", if (name == "First") 1f else 0f, pixel.blue, .05f)
+                text("$name story").assertCountEquals(1)
+                rule.onAllNodesWithContentDescription(if (name == "First") "Second" else "First").assertCountEquals(0)
+                rule.mainClock.advanceTimeByFrame()
+            }
+        }
+        assertEquals(2, logos.size)
+    }
+
+    @Test fun openingReservesTheSpaceOnlyUntilTheFirstLogoIsReady() {
+        film(1, "First", "Story", "/first")
+        loadMs = 90
+        show()
+        rule.onAllNodesWithText("First").assertCountEquals(0)
+        val top = text("Ends around").fetchSemanticsNodes().single().boundsInRoot.top
+        rule.mainClock.advanceTimeBy(80)
+        logoOnly("First")
+        assertEquals(top, text("Ends around").fetchSemanticsNodes().single().boundsInRoot.top, .1f)
+    }
+
+    @Test fun aLateDecodeIsForTheNextVisitAndNeverReplacesVisibleText() {
+        film(1, "First", "Story", "/first")
+        film(2, "Second", "Story", "/second")
+        loadMs = 450
+        show()
+        rule.mainClock.advanceTimeBy(96)
+        textOnly("First")
+        rule.mainClock.advanceTimeBy(400)
+        textOnly("First")
+        frame(Key.DirectionDown)
+        textOnly("Second")
+        rule.mainClock.advanceTimeBy(800)
+        textOnly("Second")
+        frame(Key.DirectionUp)
+        logoOnly("First")
+        frame(Key.DirectionDown)
+        logoOnly("Second")
+        assertEquals("Joining a warm-up mustn't restart it", listOf("/first", "/second"), logos)
+    }
+
+    @Test fun absentAndDarkLogosAlwaysUseTextEvenOnOpening() {
+        film(1, "First", "Story", "/dark")
+        film(2, "Second", "Story")
+        memory["/dark"] = null
+        show()
+        textOnly("First")
+        rule.mainClock.advanceTimeBy(500)
+        textOnly("First")
+        frame(Key.DirectionDown)
+        textOnly("Second")
+        rule.mainClock.advanceTimeBy(500)
+        textOnly("Second")
         assertTrue(logos.isEmpty())
+    }
+
+    @Test fun fastBrowsingOnlyWarmsNearbyMatchesAndClosingStopsTheWorker() {
+        for (id in 1..32) film(id, "Movie $id", "Story", "/$id")
+        show()
+        rule.mainClock.advanceTimeBy(350)
+        assertEquals(3, logos.size)
+        loadMs = 400
+        repeat(25) { i ->
+            frame(if (i < 20) Key.DirectionDown else Key.DirectionUp)
+            val name = s.finishBy!!.selected!!.card.title
+            if (memory["/" + name.substringAfter(" ")] is Logo.Ready) logoOnly(name) else textOnly(name)
+            if (i % 2 == 0) frame(if (i % 4 == 0) Key.DirectionRight else Key.DirectionLeft)
+        }
+        assertEquals("No queue of skipped titles", 3, logos.size)
+        rule.mainClock.advanceTimeBy(200)
+        assertEquals(1, active)
+        frame(Key.Back)
+        rule.mainClock.advanceTimeBy(1500)
+        assertEquals(0, active)
+        assertEquals(4, logos.size)
+    }
+
+    @Test fun heldDirectionsAndChangingTheTimeNeverWarmEveryTitle() {
+        for (id in 1..32) film(id, "Movie $id", "Story", "/$id")
+        show()
+        for (key in listOf(Key.DirectionDown, Key.DirectionUp, Key.DirectionRight, Key.DirectionLeft)) {
+            rule.onRoot().performKeyInput { keyDown(key); advanceEventTime(850); keyUp(key) }
+            rule.waitForIdle()
+            rule.mainClock.advanceTimeByFrame()
+            val pick = s.finishBy!!.selected
+            if (pick != null) {
+                val name = pick.card.title
+                val count = rule.onAllNodesWithText(name).fetchSemanticsNodes().size +
+                    rule.onAllNodesWithContentDescription(name).fetchSemanticsNodes().size
+                assertEquals("Show $name exactly once", 1, count)
+            }
+        }
         rule.mainClock.advanceTimeBy(600)
-        assertEquals(listOf("/second"), logos)
-        rule.onAllNodesWithContentDescription("Second").assertCountEquals(1)
-        press(Key.DirectionDown)
-        assertEquals("First", s.finishBy?.selected?.card?.title)
-        text("First story").assertCountEquals(1)
-        rule.onAllNodesWithText("First").assertCountEquals(1)
-        rule.onAllNodesWithContentDescription("Second").assertCountEquals(0)
+        assertTrue("A hold must not read the whole list: $logos", logos.size < 20)
+    }
+
+    @Test fun theTwelveEntryCacheCountsDarkLogosAndRefreshesRecentLookups() {
+        val image = picture(android.graphics.Color.WHITE)
+        memory["/0"] = null
+        for (i in 1..11) memory["/$i"] = image
+        assertEquals(Logo.Text, memory["/0"])
+        memory["/12"] = image
+        assertEquals(Logo.Unloaded, memory["/1"])
+        assertTrue(memory["/2"] is Logo.Ready)
+        assertEquals(Logo.Text, memory["/0"])
     }
 
     @Config(qualifiers = "w1280dp-h720dp-land-xhdpi")
@@ -273,6 +405,8 @@ class FinishByPreviewTest {
         text("A different movie").assertCountEquals(0)
         text("Drama").assertCountEquals(0)
         assertTrue(thumbnail().green < .9f)
-        assertTrue(logos.isEmpty())
+        // Its neighbour can be warm, but that movie's logo must never appear on this episode.
+        assertEquals(listOf("/movie"), logos)
+        textOnly("Harbour")
     }
 }
