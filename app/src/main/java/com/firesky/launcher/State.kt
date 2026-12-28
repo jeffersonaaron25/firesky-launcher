@@ -588,17 +588,23 @@ class HomeState {
     /** A one-night choice never goes into the hidden list or the taste profile. */
     fun notTonight(c: Card) {
         val id = c.hideId?.takeIf { it.startsWith("title:") } ?: return
-        // The row as it's drawn. Services take turns in it, so the card after this one may fold
-        // away behind More while another moves into its place.
+        replacing(c) {
+            skipped = skippedToday + id
+            skippedOn = Passed.today()
+            layout?.skip(skippedOn, skipped)
+            // Seeing it earlier today shouldn't start a multi-week rest tomorrow.
+            Passed.opened(id)
+            undoPick = id
+            toast = UNDO
+        }
+    }
+
+    /** Takes [c] out of the row and selects what moves into its place. The row is taken as it's drawn: services
+     * take turns in it, so the card after this one may fold away behind More while another moves up. */
+    private fun replacing(c: Card, remove: () -> Unit) {
         fun shown() = if (browsing) tonight() else tonight().atHome()
         val at = shown().indexOfFirst { it.key == c.key }
-        skipped = skippedToday + id
-        skippedOn = Passed.today()
-        layout?.skip(skippedOn, skipped)
-        // Seeing it earlier today shouldn't start a multi-week rest tomorrow.
-        Passed.opened(id)
-        undoPick = id
-        toast = UNDO
+        remove()
         moved = true
         // Like Right into More, wait for the replacement's focus before replaying a fast OK.
         val row = shown()
@@ -620,22 +626,30 @@ class HomeState {
         undoPick = null
     }
 
+    /** A dock tile leaves the selection on [next]. In the row it stays put, on whatever takes the card's place. */
     fun hide(c: Card, next: String?) {
-        val id = c.dockId
+        val id = c.dockId ?: return hideCard(c)
         // The PlayStation isn't an app, so it can't go to All apps: it's turned off in the settings instead.
         if (id == "ps5") { Prefs.set(Prefs.PS5, "off"); settingsTick++; toast = "PlayStation tile off. FireSky settings can bring it back" }
-        else if (id != null) {
+        else {
             hidden = hidden + id
             layout?.hidden = hidden
             toast = if (c.kind == Kind.HDMI) "${c.title} hidden · Reset the dock to bring it back" else "${c.title} moved to All apps"
         }
-        else c.hideId?.let {
-            unsave(it)
-            hiddenCards = hiddenCards + it; layout?.cards = hiddenCards
-            // A title counts against what it shares, so the picks are learned again.
-            if (it.startsWith("title:")) { toast = "Not interested in ${c.title}"; relearn() } else toast = "${c.title} hidden"
-        }
         focus(next)
+    }
+
+    private fun hideCard(c: Card) {
+        val id = c.hideId ?: return
+        val title = id.startsWith("title:")
+        replacing(c) {
+            unsave(id)
+            hiddenCards = hiddenCards + id
+            layout?.cards = hiddenCards
+            toast = if (title) "Not interested in ${c.title}" else "${c.title} hidden"
+        }
+        // A title counts against what it shares, so the picks are learned again.
+        if (title) relearn()
     }
 
     /** Where the selection goes when [c] leaves its row: the next card along, or the one before. */
@@ -648,16 +662,25 @@ class HomeState {
     /** You've seen [c]'s title somewhere else, and [liked] it or not. It leaves the row and the picks learn from it. */
     fun seenIt(c: Card, liked: Boolean) {
         val key = c.hideId?.takeIf { it.startsWith("title:") } ?: return
-        // The chooser can reach a title beyond Home's first eight. Find the next
-        // Home tile before removing the rated title, including those deeper matches.
-        if (finishBy != null) rowLimit = MAX_CHOICES
-        val next = after(c)
+        val chooser = finishBy != null
         detail = null
         finishBy = null
-        unsave(key)
-        Taste.say(key, c.title, c.pkg.orEmpty(), liked)
-        saidCards = saidCards + key
-        toast = if (liked) "Noted: you liked ${c.title}" else "Noted: ${c.title} wasn't for you"
+        fun say() {
+            unsave(key)
+            Taste.say(key, c.title, c.pkg.orEmpty(), liked)
+            saidCards = saidCards + key
+            toast = if (liked) "Noted: you liked ${c.title}" else "Noted: ${c.title} wasn't for you"
+        }
+        if (!chooser) {
+            replacing(c, ::say)
+            relearn()
+            return
+        }
+        // The chooser can reach a title beyond Home's first eight. Find the next
+        // Home tile before removing the rated title, including those deeper matches.
+        rowLimit = MAX_CHOICES
+        val next = after(c)
+        say()
         val row = tonight()
         val at = row.indexOfFirst { it.key == next }
         val shown = if (browsing) browseCount else row.atHome().size

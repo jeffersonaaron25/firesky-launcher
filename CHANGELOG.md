@@ -14,6 +14,7 @@ The release workflow publishes that section as the release notes, and stops if i
 - Titles in Finish by stay steady as you browse
 - Find Not tonight and Not interested in a shorter menu
 - Choose Seen it on the info page to rate a title
+- Keep your place on Home after Not interested or Seen it
 
 ## 1.14.0 - 2026-12-23
 

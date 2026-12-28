@@ -110,7 +110,8 @@ class FinishByTest {
         assertEquals(listOf(choices[0], choices[1], choices[3]), f.nearby(evening))
         f.cycle(evening, previous = true)
         assertEquals(listOf(choices[3], choices[0], choices[2]), f.nearby(evening))
-        assertTrue(f.nearby(f.deadline).isEmpty())
+        // Once nothing fits, it's the first match at the next time that has one.
+        assertEquals(listOf(choices[3]), f.nearby(f.deadline))
     }
 
     @Test fun exactBoundaryIncludesThreeMinutesToGetStartedButNeverRoundsDown() {

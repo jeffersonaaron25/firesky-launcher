@@ -118,8 +118,14 @@ internal class FinishBy(private val options: List<Choice>, now: Long, restoreDea
         return null
     }
 
-    fun nearby(now: Long) = listOfNotNull(selected?.takeIf { it.fits(now, deadline) },
-        neighbour(now, previous = false), neighbour(now, previous = true)).distinct()
+    /** What the next press can bring up, soonest needed first: this match, the ones either side of it, and
+     * the one at the next time offered. That can be hours on, as few films fit the first times. */
+    fun nearby(now: Long): List<Choice> {
+        val here = selected?.takeIf { it.fits(now, deadline) }
+        fun at(i: Int) = times.getOrNull(i)?.let { by -> here?.takeIf { it.fits(now, by) } ?: options.firstOrNull { it.fits(now, by) } }
+        return listOfNotNull(here, neighbour(now, previous = false), neighbour(now, previous = true),
+            later(now)?.takeIf { here == null }?.let(::at), at(index + 1), at(index - 1)).distinct()
+    }
 
     fun cycle(now: Long, previous: Boolean = false): Boolean {
         armed = null

@@ -68,14 +68,14 @@ class FinishByPreviewTest {
         eraseColor(color)
     }.asImageBitmap()
 
-    private fun info(key: String, title: String, plot: String, logo: String? = null) =
+    private fun info(key: String, title: String, plot: String, logo: String? = null, minutes: Int = 20) =
         Details.Info(key, title, plot, "2026", "PG", "", listOf("Drama", "Mystery", "Comedy"),
-            8.5, 420, listOf("Actor Name"), "Directed by Someone", null, minutes = 20, logo = logo)
+            8.5, 420, listOf("Actor Name"), "Directed by Someone", null, minutes = minutes, logo = logo)
 
-    private fun film(id: Int, title: String, plot: String, logo: String? = null) {
+    private fun film(id: Int, title: String, plot: String, logo: String? = null, minutes: Int = 20) {
         val item = Tmdb.Item(id, true, title, true, "service", "/$id.jpg", 100.0 - id, "link")
         s.titles += item
-        s.details += item.key to info(item.key, title, plot, logo)
+        s.details += item.key to info(item.key, title, plot, logo, minutes)
         s.thumbs["t-${item.key}"] = picture(if (id == 1) android.graphics.Color.GREEN else android.graphics.Color.RED)
     }
 
@@ -188,6 +188,21 @@ class FinishByPreviewTest {
             }
         }
         assertEquals(2, logos.size)
+    }
+
+    /** Few films fit the first times offered, so it often opens on no match. The film a later time
+     * brings up is known by then, and its lettering is there with it. */
+    @Test fun theFilmALaterTimeBringsUpArrivesInItsLettering() {
+        film(1, "First", "Story", "/first", minutes = 100)
+        show()
+        text("No match by").assertCountEquals(1)
+        rule.mainClock.advanceTimeBy(300)
+        assertEquals(listOf("/first"), logos)
+        frame(Key.DirectionCenter)
+        repeat(20) {
+            logoOnly("First")
+            rule.mainClock.advanceTimeByFrame()
+        }
     }
 
     /** The title was already in its lettering, so opening its page mustn't go back to plain text first. */
