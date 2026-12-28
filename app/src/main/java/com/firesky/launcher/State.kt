@@ -85,7 +85,7 @@ enum class MenuAct(val label: String) {
     FINISH_BY("Finish by…"), NOT_TONIGHT("Not tonight"),
     MOVE("Move"), HIDE("Hide"), HIDE_CARD("Hide this"), RESET("Reset the dock"), AMAZON("Amazon home"), FIRESKY("FireSky settings"),
     ADD_DOCK("Add to dock"), UNDOCK("Remove from dock"), HIDE_APP("Hide from All apps"),
-    NOT_INTERESTED("Not interested"), LIKED("Seen it · liked it"), DISLIKED("Seen it · didn't like it")
+    NOT_INTERESTED("Not interested")
 }
 
 class TileMenu(val card: Card, val items: List<MenuAct>)
@@ -359,7 +359,7 @@ class HomeState {
 
     /** Keep one featured suggestion. Right reveals saved titles before the rest of discovery.
      * Finish by instead gives saved films first refusal after Continue and new episodes. */
-    fun tonight(limit: Int = MAX_CARDS, savedFirst: Boolean = false): List<Card> {
+    fun tonight(limit: Int = rowLimit, savedFirst: Boolean = false): List<Card> {
         settingsTick
         val out = mutableListOf<Card>()
         // Until Home opens FireSky, the first thing here says how.
@@ -565,9 +565,7 @@ class HomeState {
             c.dockId == "settings" -> listOf(MenuAct.FIRESKY, MenuAct.MOVE, MenuAct.AMAZON)
             c.dockId == "all" -> listOf(MenuAct.MOVE)
             c.dockId != null -> listOf(MenuAct.MOVE, MenuAct.HIDE)
-            // A title FireSky offered: say what you think of it, and the picks learn from that.
-            c.hideId?.startsWith("title:") == true ->
-                listOf(MenuAct.NOT_TONIGHT, MenuAct.NOT_INTERESTED, MenuAct.LIKED, MenuAct.DISLIKED)
+            c.hideId?.startsWith("title:") == true -> listOf(MenuAct.NOT_TONIGHT, MenuAct.NOT_INTERESTED)
             c.hideId != null -> listOf(MenuAct.HIDE_CARD)
             else -> return
         } + if (c.dockId != null && edited && !c.key.startsWith("all-")) listOf(MenuAct.RESET) else emptyList()
@@ -648,13 +646,26 @@ class HomeState {
     }
 
     /** You've seen [c]'s title somewhere else, and [liked] it or not. It leaves the row and the picks learn from it. */
-    fun seenIt(c: Card, liked: Boolean, next: String?) {
+    fun seenIt(c: Card, liked: Boolean) {
         val key = c.hideId?.takeIf { it.startsWith("title:") } ?: return
+        // The chooser can reach a title beyond Home's first eight. Find the next
+        // Home tile before removing the rated title, including those deeper matches.
+        if (finishBy != null) rowLimit = MAX_CHOICES
+        val next = after(c)
+        detail = null
+        finishBy = null
         unsave(key)
         Taste.say(key, c.title, c.pkg.orEmpty(), liked)
         saidCards = saidCards + key
         toast = if (liked) "Noted: you liked ${c.title}" else "Noted: ${c.title} wasn't for you"
-        focus(next)
+        val row = tonight()
+        val at = row.indexOfFirst { it.key == next }
+        val shown = if (browsing) browseCount else row.atHome().size
+        // Keep the normal row size unless the next tile needs more room.
+        if (at < MAX_CARDS) rowLimit = MAX_CARDS
+        if (at >= shown) browseCount = maxOf(MAX_CARDS, at + 1)
+        moved = true
+        if (at >= 0) reveal = Reveal(row[at].key) else focus(next)
         relearn()
     }
 
@@ -689,6 +700,7 @@ class HomeState {
     /** The dock and the Tonight row as they're shown, so the key handler needn't work them out on every press. */
     var rows: List<List<Card>> = emptyList()
     /** Only the cards in [rows] are drawn, focusable or counted as seen. */
+    private var rowLimit by mutableIntStateOf(MAX_CARDS)
     var browseCount by mutableIntStateOf(0)
         private set
     val browsing get() = browseCount > 0
@@ -724,6 +736,7 @@ class HomeState {
         if (current in gone) pick?.let { focusNow(it) }
         if (shelfAt in gone) shelfAt = pick
         browseCount = 0
+        rowLimit = MAX_CARDS
     }
 
     /** Where you last were in the Tonight row and in the dock, for coming back to it. */
@@ -760,6 +773,7 @@ class HomeState {
         stopFollowing()
         reveal = null
         browseCount = 0
+        rowLimit = MAX_CARDS
         // The dock and row scroll back to the start. Up and Down must start fresh there too.
         dockAt = null
         shelfAt = null

@@ -419,8 +419,6 @@ private fun pick(s: HomeState, act: Actions, m: TileMenu) {
             s.finishBy = FinishBy(s.choices(), System.currentTimeMillis())
         }
         MenuAct.HIDE, MenuAct.HIDE_CARD, MenuAct.NOT_INTERESTED -> s.hide(c, s.after(c))
-        MenuAct.LIKED -> s.seenIt(c, true, s.after(c))
-        MenuAct.DISLIKED -> s.seenIt(c, false, s.after(c))
         MenuAct.RESET -> s.resetDock()
         MenuAct.AMAZON -> act.amazonHome()
         MenuAct.FIRESKY -> { s.settingsIndex = 0; s.settings = true }

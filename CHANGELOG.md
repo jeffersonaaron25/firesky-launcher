@@ -12,6 +12,8 @@ The release workflow publishes that section as the release notes, and stops if i
 ## Unreleased
 
 - Titles in Finish by stay steady as you browse
+- Find Not tonight and Not interested in a shorter menu
+- Choose Seen it on the info page to rate a title
 
 ## 1.14.0 - 2026-12-23
 

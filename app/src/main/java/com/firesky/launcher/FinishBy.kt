@@ -58,7 +58,7 @@ internal fun HomeState.choices(): List<Choice> {
     }
 }
 
-private const val MAX_CHOICES = 32
+internal const val MAX_CHOICES = 32
 
 /** A fixed set of quarter-hours, even across midnight. The clock advancing must never shift
  * a time under the remote, or silently switch a highlighted title to a different one. */

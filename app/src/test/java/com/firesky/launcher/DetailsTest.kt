@@ -184,11 +184,31 @@ class DetailsTest {
     @Test fun thePageOffersOnlyWhatItCanDo() {
         val withTrailer = Details.parse(film, true, "US", "en-US")
         val without = Details.parse(show, false, "US", "en-US")
-        assertEquals(listOf(DetailAct.PLAY, DetailAct.TRAILER, DetailAct.SAVE, DetailAct.LIKED, DetailAct.DISLIKED, DetailAct.HIDE), Detail.acts(card("title:m77"), withTrailer, youtube = true))
-        assertEquals(listOf(DetailAct.PLAY, DetailAct.SAVE, DetailAct.LIKED, DetailAct.DISLIKED, DetailAct.HIDE), Detail.acts(card("title:m77"), withTrailer, youtube = false))
-        // A card that isn't a title FireSky offered can only be hidden.
-        assertEquals(listOf(DetailAct.PLAY, DetailAct.HIDE), Detail.acts(card("watch:x:1"), without, youtube = true))
+        assertEquals(listOf(DetailAct.PLAY, DetailAct.TRAILER, DetailAct.SAVE, DetailAct.SEEN), Detail.acts(card("title:m77"), withTrailer, youtube = true))
+        assertEquals(listOf(DetailAct.PLAY, DetailAct.SAVE, DetailAct.SEEN), Detail.acts(card("title:m77"), withTrailer, youtube = false))
+        // Hide this lives in the tile menu, including on Continue and new episodes.
+        assertEquals(listOf(DetailAct.PLAY), Detail.acts(card("watch:x:1"), without, youtube = true))
         assertEquals(listOf(DetailAct.PLAY), Detail.acts(card(null), without, youtube = true))
+    }
+
+    @Test fun menusHandleHomeAndInfoHandlesTheTitleIncludingSavedTitles() {
+        val s = HomeState()
+        val info = Details.parse(film, true, "US", "en-US")
+        val offered = card("title:m77")
+        val resume = card("watch:x:1").copy(key = "t-w-one", kind = Kind.RESUME)
+        val episode = card("new:77:2:3").copy(key = "t-new-77", unstartedEpisode = true)
+        fun check(c: Card, menu: List<MenuAct>, buttons: List<DetailAct>) {
+            s.openMenu(c)
+            assertEquals(menu, s.menu!!.items)
+            assertEquals(buttons, Detail.acts(c, info, youtube = true))
+        }
+        for (c in listOf(offered, offered.copy(saved = true))) {
+            check(c, listOf(MenuAct.FINISH_BY, MenuAct.NOT_TONIGHT, MenuAct.NOT_INTERESTED),
+                listOf(DetailAct.PLAY, DetailAct.TRAILER, DetailAct.SAVE, DetailAct.SEEN))
+        }
+        for (c in listOf(resume, episode)) {
+            check(c, listOf(MenuAct.FINISH_BY, MenuAct.HIDE_CARD), listOf(DetailAct.PLAY, DetailAct.TRAILER))
+        }
     }
 
     @Test fun movingAlongTheButtonsStopsAtTheEnds() {

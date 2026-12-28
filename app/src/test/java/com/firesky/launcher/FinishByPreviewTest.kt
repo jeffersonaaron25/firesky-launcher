@@ -288,7 +288,7 @@ class FinishByPreviewTest {
     }
 
     @Config(qualifiers = "w1280dp-h720dp-land-xhdpi")
-    @Test fun theBookmarkAndAllSixActionsFitAtTvDensity() {
+    @Test fun theBookmarkAndAllFourActionsFitAtTvDensity() {
         val title = "The Long Quiet"
         film(1, title, "A signal in the night draws two strangers to a lighthouse.")
         s.apps = listOf(AppEntry("service", "Amazon Prime Video", Intent(), null, null, Color.Gray),
@@ -300,21 +300,62 @@ class FinishByPreviewTest {
         rule.mainClock.advanceTimeBy(800)
         press(Key.Enter)
         rule.mainClock.advanceTimeBy(1000)
-        val last = text("Not interested").fetchSemanticsNodes().single().boundsInRoot
+        val last = text("Seen it").fetchSemanticsNodes().single().boundsInRoot
         val pixels = rule.onRoot().captureToImage()
         val scale = pixels.width / 1280f
-        assertTrue("Last action cut off: $last", last.width > 115 * scale && last.right < pixels.width - 28 * scale)
+        assertTrue("Last action cut off: $last", last.width > 50 * scale && last.right < pixels.width - 28 * scale)
         press(Key.DirectionRight)
         press(Key.DirectionRight)
         press(Key.Enter)
         // Saving changes the label, not the tile's width, so the tiles after it stay where they were.
-        assertEquals(last.left, text("Not interested").fetchSemanticsNodes().single().boundsInRoot.left, 1f)
+        assertEquals(last.left, text("Seen it").fetchSemanticsNodes().single().boundsInRoot.left, 1f)
         val label = text("Unsave").fetchSemanticsNodes().single().boundsInRoot
         val saved = rule.onRoot().captureToImage().toPixelMap()
         val x = (label.left - 17 * scale).toInt()
         val y = label.center.y.toInt()
         assertTrue("Ink inside bookmark", saved[x, y].red < .25f)
         assertTrue("White tile above bookmark", saved[x, y - (14 * scale).toInt()].red > .9f)
+    }
+
+    @Test fun seenItFromFinishByReturnsToTheNextTileBeyondTheFeaturedPick() {
+        film(1, "First", "First story.")
+        film(2, "Second", "Second story.")
+        film(3, "Third", "Third story.")
+        show()
+        press(Key.DirectionDown)
+        assertEquals("Second", s.finishBy!!.selected!!.card.title)
+        press(Key.Enter)
+        repeat(2) { press(Key.DirectionRight) }
+        press(Key.Enter)
+        press(Key.DirectionRight)
+        press(Key.Back)
+        assertEquals(DetailAct.SEEN, s.detail!!.acts[s.detail!!.index])
+        press(Key.Enter)
+        press(Key.DirectionRight)
+        press(Key.Enter)
+        rule.mainClock.advanceTimeBy(600)
+        assertTrue(s.detail == null && s.finishBy == null)
+        assertEquals(setOf("title:m2"), s.saidCards)
+        assertEquals("t-title:m3", s.focusAt)
+    }
+
+    @Test fun ratingADeepMatchRevealsItsNeighbourThenBackRestoresTheShortRow() {
+        for (id in 1..16) film(id, "Film $id", "Story")
+        show()
+        repeat(10) { press(Key.DirectionDown) }
+        assertEquals("Film 11", s.finishBy!!.selected!!.card.title)
+        press(Key.Enter)
+        repeat(2) { press(Key.DirectionRight) }
+        press(Key.Enter)
+        press(Key.Enter)
+        rule.mainClock.advanceTimeBy(600)
+        assertEquals(setOf("title:m11"), s.saidCards)
+        assertEquals("t-title:m12", s.focusAt)
+        press(Key.Back)
+        rule.mainClock.advanceTimeBy(600)
+        assertEquals("t-title:m1", s.focusAt)
+        assertEquals(1, s.rows[1].size)
+        assertEquals(HomeState.MAX_CARDS, s.tonight().size)
     }
 
     @Test fun savedFilmsKeepTheirTimeOfflineAndComeBeforeOtherPicksButAfterContinue() {

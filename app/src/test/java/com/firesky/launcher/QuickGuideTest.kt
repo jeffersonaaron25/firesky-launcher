@@ -90,6 +90,9 @@ class QuickGuideTest {
         expect("Menu", 0)
         expect("Hold Menu", 0)
         expect("Hold")
+        rule.onAllNodesWithText("Seen it", substring = true).assertCountEquals(1)
+        rule.onAllNodesWithText("Not interested", substring = true).assertCountEquals(1)
+        rule.onAllNodesWithText("Hide this", substring = true).assertCountEquals(1)
         rule.onAllNodesWithContentDescription("Play/Pause").assertCountEquals(1)
         rule.onAllNodesWithContentDescription("Menu").assertCountEquals(2)
     }
