@@ -52,7 +52,7 @@ class FinishByPreviewTest {
         }
         override fun cachedLogo(path: String) = memory[path]
         override suspend fun logo(path: String, cachedOnly: Boolean): ImageBitmap? {
-            assertTrue("Browsing must not download lettering", cachedOnly)
+            assertTrue("Browsing must not download lettering", cachedOnly || s.detail != null)
             assertEquals("Only one decode at a time", 0, active)
             active++
             try {
@@ -188,6 +188,21 @@ class FinishByPreviewTest {
             }
         }
         assertEquals(2, logos.size)
+    }
+
+    /** The title was already in its lettering, so opening its page mustn't go back to plain text first. */
+    @Test fun infoOpensInTheLetteringFinishByWasShowing() {
+        film(1, "First", "Story", "/first")
+        show()
+        rule.mainClock.advanceTimeBy(300)
+        logoOnly("First")
+        frame(Key.Enter)
+        assertEquals("First", s.detail?.card?.title)
+        repeat(30) {
+            rule.onAllNodesWithText("First").assertCountEquals(0)
+            rule.mainClock.advanceTimeByFrame()
+        }
+        logoOnly("First")
     }
 
     @Test fun openingReservesTheSpaceOnlyUntilTheFirstLogoIsReady() {

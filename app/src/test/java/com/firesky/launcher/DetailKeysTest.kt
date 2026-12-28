@@ -443,6 +443,21 @@ class DetailKeysTest {
         assertEquals("t-title:t2", s.focusAt)
     }
 
+    /** A busy TV can take a few frames to redraw after Right. OK pressed in that time was meant for the answer
+     * it moved to: the question was already up, and only its highlight moved. */
+    @Test fun movingToTheOtherAnswerDoesNotIgnoreAQuickOk() {
+        selectSeen()
+        press(Key.Enter); settle()
+        expectQuestion()
+        val moved = s.detail!!.at(1)
+        val now = android.os.SystemClock.uptimeMillis()
+        fun ok(at: Long, action: Int) = androidx.compose.ui.input.key.KeyEvent(
+            android.view.KeyEvent(now, at, action, android.view.KeyEvent.KEYCODE_DPAD_CENTER, 0))
+        assertFalse(moved.answer(ok(now, android.view.KeyEvent.ACTION_DOWN)))
+        moved.shown() // The redraw, while OK is still down.
+        assertTrue(moved.answer(ok(now + 60, android.view.KeyEvent.ACTION_UP)))
+    }
+
     @Test fun aTrailerComingInWhileAnsweringKeepsTheQuestionAndSelection() {
         toTitle(3)
         press(Key.Enter)

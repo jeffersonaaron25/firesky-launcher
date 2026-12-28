@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -75,14 +76,14 @@ class Detail(
     val acts get() = if (asking) answers else buttons
     val selected get() = acts[index]
 
-    fun at(i: Int) = Detail(card, info, buttons, i.coerceIn(0, acts.lastIndex), asking)
+    fun at(i: Int) = Detail(card, info, buttons, i.coerceIn(0, acts.lastIndex), asking).alreadyUp(this)
     fun ask() = Detail(card, info, buttons, asking = true)
     fun back() = if (asking) Detail(card, info, buttons, buttons.indexOf(DetailAct.SEEN)) else null
 
     fun updated(info: Details.Info, youtube: Boolean): Detail {
         val items = acts(card, info, youtube)
         val position = if (asking) index else items.indexOf(selected).coerceAtLeast(0)
-        return Detail(card, info, items, position, asking)
+        return Detail(card, info, items, position, asking).alreadyUp(this)
     }
 
     // An answer needs its own short press on a visible button. The remote can deliver
@@ -90,7 +91,10 @@ class Detail(
     private var visibleAt = Long.MAX_VALUE
     private var pressed: Key? = null
 
-    fun shown() { visibleAt = android.os.SystemClock.uptimeMillis() }
+    fun shown() { if (visibleAt == Long.MAX_VALUE) visibleAt = android.os.SystemClock.uptimeMillis() }
+
+    /** The same question with its highlight moved isn't a new one, so a quick OK after Right still counts. */
+    private fun alreadyUp(before: Detail) = apply { visibleAt = before.visibleAt }
 
     fun answer(e: KeyEvent): Boolean {
         val native = e.nativeKeyEvent
@@ -196,7 +200,12 @@ fun DetailLayer(s: HomeState, act: Actions) {
     AnimatedVisibility(d != null, enter = fadeIn(tween(260)), exit = fadeOut(tween(200))) {
         val p = d ?: last ?: return@AnimatedVisibility
         val art by produceState(s.thumbs[p.card.key], p.card.key) { act.art(p.card)?.let { value = it } }
-        val logo by produceState<ImageBitmap?>(null, p.info.logo) { value = p.info.logo?.let { act.logo(it) } }
+        // Lettering already read is there from the first frame, as it was in Finish by.
+        val path = p.info.logo
+        val logo by key(path) {
+            val known = remember { path?.let(act::cachedLogo) ?: Logo.Text }
+            produceState((known as? Logo.Ready)?.image) { if (path != null && known == Logo.Unloaded) value = act.logo(path) }
+        }
         val rise = remember(p.card.key) { Animatable(0f) }
         LaunchedEffect(p.card.key) { rise.animateTo(1f, tween(RISE_MS, easing = FastOutSlowInEasing)) }
         DetailPage(p, art, s.playbackLabel(p.card), s.wx?.sun ?: Sky.DEFAULT_SUN, rise.value, lift = s.live?.lift ?: 0f, logo = logo,

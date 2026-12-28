@@ -643,6 +643,8 @@ class MainActivity : ComponentActivity(), Actions {
 
     /** Lettering read recently, so going back to a page doesn't read it again. */
     private val logos = LogoCache()
+    /** Finish by reads one at a time. Only from disk: a download has no time limit, and behind one
+     * that's stuck, no title there would get its lettering. */
     private val logoReader = Dispatchers.IO.limitedParallelism(1)
 
     override fun cachedLogo(path: String) = logos[path]
@@ -653,7 +655,7 @@ class MainActivity : ComponentActivity(), Actions {
      * A title's lettering, kept clear so it sits on the picture. Lettering that's mostly dark would
      * vanish against the dark side of the page, so that keeps the name in type instead.
      */
-    override suspend fun logo(path: String, cachedOnly: Boolean): ImageBitmap? = withContext(logoReader) {
+    override suspend fun logo(path: String, cachedOnly: Boolean): ImageBitmap? = withContext(if (cachedOnly) logoReader else Dispatchers.IO) {
         when (val logo = logos[path]) {
             is Logo.Ready -> return@withContext logo.image
             Logo.Text -> return@withContext null
