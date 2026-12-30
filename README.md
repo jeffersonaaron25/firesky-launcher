@@ -181,6 +181,10 @@ To arrange the dock, hold **OK** on a tile to move or hide it.
 
 On your home Wi-Fi, open **FireSky settings → Phone** on the TV. Scan the code with your camera while it is on screen. When the TV confirms the connection, bookmark the page in that browser. Choose **Show a new code** for another phone. Closing the panel invalidates an unused code. Remove lost phones on the TV. If your TV gets a different network address or you clear your browser data, remove the old entry and scan again.
 
+Type a film or show on your phone. The TV looks up matches and small posters through TMDB, checks services in your region and looks for direct links through Wikidata. **Open on TV** goes to a title when the service supports it. **Open Netflix**, for example, opens the app. Availability is an estimate from JustWatch via TMDB and may require a subscription or rental. If YouTube is installed, you can send it the search too. The phone can't type into fields inside other apps.
+
+**Apps** works without a TMDB key. It lists dock apps first, then the rest of All apps and your HDMI sources. Apps hidden from All apps stay hidden.
+
 ### Getting a TMDB API key
 
 The page your phone opens from the QR code walks through this too.
@@ -264,7 +268,7 @@ FireSky has no account, analytics or cloud server. Your viewing history stays on
 | [CelesTrak](https://celestrak.org) | The space station's orbit |
 | [GitHub](https://github.com/jeffersonaaron25/firesky-launcher/releases) | New releases of FireSky |
 
-**Phone is optional.** The Home button service listens on the TV’s private Wi-Fi or Ethernet address on port 48116 only while the code is showing or at least one phone is paired. It works while other apps are open. Do not forward this port. Each code contains a fresh 256-bit secret in the address fragment. The browser removes it from the address bar, remembers it locally and uses AES-256-GCM for requests and replies. The TV remembers which requests it has accepted across restarts. Remove the last phone and close the panel to turn the listener off.
+**Phone is optional.** The Home button service listens on the TV’s private Wi-Fi or Ethernet address on port 48116 only while the code is showing or at least one phone is paired. It works while other apps are open. Do not forward this port. Each code contains a fresh 256-bit secret in the address fragment. The browser removes it from the address bar, remembers it locally and uses AES-256-GCM for requests and replies. The TV remembers which requests it has accepted across restarts. Remove the last phone and close the panel to turn the listener off. The page contacts only the TV. Your TV sends title queries to TMDB and passes the query to YouTube only when you choose that action. The TMDB key stays on the TV.
 
 **Use only a trusted home network.** The page itself loads over plain HTTP. Someone already on the network who can tamper with traffic could alter the page as it loads and gain access to the pairing key. The page uses a local copy of [noble-ciphers 2.5.0](app/src/main/assets/phone/noble.LICENSE).
 

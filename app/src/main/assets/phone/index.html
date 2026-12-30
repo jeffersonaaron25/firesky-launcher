@@ -11,10 +11,42 @@
   <script defer src="/page.js"></script>
 </head>
 <body>
-  <header><h1>FireSky</h1><span id="status" role="status">Connecting…</span></header>
+  <header>
+    <strong><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="17" cy="13" r="8" fill="currentColor" stroke="none"/><path d="M2 22C12 14 17 27 30 18M6 27Q18 31 26 25"/></svg>FireSky</strong>
+    <span id="status" role="status">Connecting…</span>
+  </header>
   <main>
+    <h1 id="heading">Search</h1>
+    <label id="field">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m16 16 5 5"/></svg>
+      <input type="search" id="query" placeholder="Find a film or show" aria-label="Find a film or show" maxlength="160" autocomplete="off" enterkeyhint="search" disabled>
+    </label>
     <p id="message" role="status"></p>
     <button id="retry" hidden>Try again</button>
+    <div id="welcome" hidden>
+      <svg viewBox="0 0 340 162" aria-hidden="true">
+        <defs>
+          <linearGradient id="horizon" x2="0" y2="1">
+            <stop stop-color="#333f78"/><stop offset=".55" stop-color="#ca777c"/><stop offset=".81" stop-color="#ffbf83"/>
+          </linearGradient>
+        </defs>
+        <path fill="url(#horizon)" d="M0 0h340v162H0z"/>
+        <circle cx="224" cy="91" r="29" fill="#ffe2ae"/>
+        <path fill="#ffecd4" d="m62 25 1 5 5 1-5 1-1 5-1-5-5-1 5-1zM125 49h2v2h-2zM195 22h2v2h-2zM287 40h2v2h-2z"/>
+        <path fill="#865578" d="m0 98 75-39 47 28 17-7 54 24 62-6 60-42 25 12v94H0"/>
+        <path fill="#3d395e" d="m0 60 61 22 12-4 92 37 52-2 55-15 68-28v92H0"/>
+        <path fill="#ee9a81" d="M110 113h157l-91 17 52 9-33 23H84l100-19-47-13 74-14z"/>
+        <path fill="#1a203e" d="m0 96 65 13 45 21 52 4L54 162H0zM340 88l-69 22-65 18 53 9-71 25h152z"/>
+      </svg>
+      <h2>Pick something for your TV</h2>
+      <p>Search here or open an app below. Bookmark this page to come back anytime.</p>
+    </div>
+    <div id="results"></div>
   </main>
+  <div id="feedback" role="status" hidden></div>
+  <nav aria-label="FireSky">
+    <button data-page="search" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m16 16 5 5"/></svg>Search</button>
+    <button data-page="apps"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>Apps</button>
+  </nav>
 </body>
 </html>

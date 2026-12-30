@@ -136,6 +136,7 @@ class MainActivity : ComponentActivity(), Actions {
         Taste.init(this)
         Passed.init(this)
         s.load(this)
+        PhoneHome.active = s
         s.saidCards = Taste.said(this)
         music(Music.now)
         Music.changed = ::music
@@ -450,6 +451,7 @@ class MainActivity : ComponentActivity(), Actions {
     }
 
     override fun onDestroy() {
+        if (PhoneHome.active === s) PhoneHome.active = null
         super.onDestroy()
         main.removeCallbacks(snapNow)
         Watching.changed = null
@@ -743,7 +745,7 @@ class MainActivity : ComponentActivity(), Actions {
         }
     }
 
-    override fun trailer(c: Card, link: String) = leave(c, trailer = true) { view(link, YOUTUBE) }
+    override fun trailer(c: Card, link: String) = leave(c, trailer = true) { TvLaunch.view(this, link, YOUTUBE) }
 
     /** Straight into the app: its own screen appears over this one as it starts. */
     private fun leave(c: Card, trailer: Boolean = false, go: () -> Boolean) {
@@ -758,26 +760,11 @@ class MainActivity : ComponentActivity(), Actions {
         }
     }
 
-    private fun launch(pkg: String?): Boolean {
-        val a = s.app(pkg) ?: return false
-        return runCatching {
-            startActivity(Intent(a.launch).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED))
-        }.isSuccess
-    }
-
-    private fun view(link: String?, pkg: String?): Boolean {
-        val i = link?.let { Intent(Intent.ACTION_VIEW, android.net.Uri.parse(it)).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) } ?: return false
-        return runCatching { startActivity(i) }.isSuccess
-    }
-
     override fun open(c: Card) {
         when (c.kind) {
-            Kind.KODI, Kind.TITLE, Kind.RESUME -> leave(c) {
-                s.playback(c).open({ view(it, c.pkg) }, { launch(c.pkg) })
-            }
-            Kind.APP, Kind.USUAL -> leave(c) { launch(c.pkg) }
-            Kind.PS5, Kind.HDMI -> if (previewInputs) s.toast = "Test · " + c.label
-                else leave(c) { Input.switchTo(this, c.port) }
+            Kind.KODI, Kind.TITLE, Kind.RESUME, Kind.APP, Kind.USUAL, Kind.PS5, Kind.HDMI ->
+                if (previewInputs && c.port > 0) s.toast = "Test · " + c.label
+                else leave(c) { TvLaunch.open(this, s, c) }
             Kind.SETTINGS -> if (!HomeKey.openSettings(this)) s.toast = "Couldn't open settings"
             Kind.ALL -> s.allApps = true
             Kind.WEATHER -> s.panel = true

@@ -12,6 +12,7 @@ The release workflow publishes that section as the release notes, and stops if i
 ## Unreleased
 
 - Scan once to connect your phone to FireSky
+- Search for a title or open an app from your phone
 
 ## 1.15.0 - 2026-12-28
 

@@ -206,7 +206,7 @@ class HomeKey : AccessibilityService() {
         Taste.init(this)
         me = this
         Prefs.init(this)
-        Phones.start(this) { _, _ -> org.json.JSONObject().put("error", "Unknown action") }
+        Phones.start(this, PhoneActions(this)::handle)
         glance = Glance(this)
         Playing.changed = { playing(it) }
         main.removeCallbacks(ticker)

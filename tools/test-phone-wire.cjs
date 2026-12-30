@@ -7,6 +7,27 @@ const wire = vm.runInNewContext(['noble.js','wire.js'].map(f => fs.readFileSync(
   { TextEncoder, TextDecoder, crypto: require('node:crypto').webcrypto, atob, btoa, Uint8Array });
 (async () => {
   const url = new URL(fs.readFileSync(0, 'utf8'));
+  if (process.env.FIRESKY_BROWSER_TEST === '1') {
+    // Optional end-to-end check with the real headers, storage and simultaneous tabs.
+    const browser = await require('playwright').chromium.launch({
+      executablePath:process.env.CHROMIUM || '/usr/bin/chromium'
+    });
+    try {
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      await page.goto(url.href);
+      await page.getByText('Connected', {exact:true}).waitFor({timeout:3000});
+      assert.equal(page.url(), url.origin + '/');
+      const other = await context.newPage();
+      await Promise.all([page.reload(), other.goto(url.origin)]);
+      for (const tab of [page, other]) {
+        await tab.getByText('Connected', {exact:true}).waitFor({timeout:3000});
+      }
+      assert.deepEqual(await Promise.all([page, other].map(tab => tab.evaluate(
+        async () => (await rpc({op:'hello'})).ok))), [true, true]);
+    } finally { await browser.close(); }
+    return;
+  }
   const code = url.hash.slice(1);
   const send = async packet => fetch(url.origin + '/api', {method:'POST',
     headers: {Origin: url.origin,'Content-Type':'application/json'}, body:JSON.stringify(packet)});
