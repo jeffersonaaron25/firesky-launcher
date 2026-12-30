@@ -164,6 +164,12 @@ class HomeState {
     var settingsIndex by mutableIntStateOf(0)
     /** Bumped when a setting changes, so whatever shows it is drawn again. */
     var settingsTick by mutableIntStateOf(0)
+    var managingPhones by mutableStateOf(false)
+    fun closePhones() {
+        if (managingPhones) Phones.hub?.hide()
+        managingPhones = false
+    }
+
     /** The phone page's address while its QR code is up ("" if it couldn't start). */
     var phoneUrl by mutableStateOf<String?>(null)
     /** The steps for the one-time setup from a computer. */
@@ -315,6 +321,7 @@ class HomeState {
     fun listen() = goIdle()
 
     fun goIdle() {
+        closePhones()
         if (idle) return
         endUndo()
         if (finishBy == null) beforeIdle?.invoke()
@@ -790,6 +797,7 @@ class HomeState {
     }
 
     fun home() {
+        closePhones()
         endUndo()
         playDown = null
         finishBy = null

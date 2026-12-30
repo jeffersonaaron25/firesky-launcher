@@ -373,6 +373,7 @@ class MainActivity : ComponentActivity(), Actions {
      */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) s.closePhones()
         if (!hasFocus || entered) return
         val frames = Choreographer.getInstance()
         frames.postFrameCallback { frames.postFrameCallback { shown("window focused") } }
@@ -395,6 +396,7 @@ class MainActivity : ComponentActivity(), Actions {
 
     override fun onPause() {
         super.onPause()
+        s.closePhones()
         HomeKey.paused()
         s.briefPress.clear()
         HomeKey.front = false
@@ -427,7 +429,7 @@ class MainActivity : ComponentActivity(), Actions {
     private fun snap() {
         val bg = s.live?.frame() ?: return
         Backdrop.keep(this, bg)
-        if (s.nearIdle() || s.brief != null || s.panel || s.detail != null || s.allApps || s.menu != null || s.quickGuide) return
+        if (s.settings || s.nearIdle() || s.brief != null || s.panel || s.detail != null || s.allApps || s.menu != null || s.quickGuide) return
         val d = window.decorView
         val status = s.rects[STATUS]
         val shape = s.shape(s.focusAt)

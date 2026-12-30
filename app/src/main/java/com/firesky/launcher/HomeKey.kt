@@ -206,6 +206,7 @@ class HomeKey : AccessibilityService() {
         Taste.init(this)
         me = this
         Prefs.init(this)
+        Phones.start(this) { _, _ -> org.json.JSONObject().put("error", "Unknown action") }
         glance = Glance(this)
         Playing.changed = { playing(it) }
         main.removeCallbacks(ticker)
@@ -227,7 +228,13 @@ class HomeKey : AccessibilityService() {
         }
     }
 
+    override fun onDestroy() {
+        if (me === this) Phones.stop()
+        super.onDestroy()
+    }
+
     override fun onUnbind(intent: Intent?): Boolean {
+        Phones.stop()
         me = null
         runCatching { unregisterReceiver(pretend) }
         log?.stop()

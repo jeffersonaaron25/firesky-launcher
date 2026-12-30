@@ -1,0 +1,7 @@
+* { box-sizing: border-box }
+body { margin: auto; max-width: 42rem; padding: 1.2rem; font: 1rem/1.45 system-ui, sans-serif; background: #101622; color: #fafbff }
+header { display:flex; align-items:center; justify-content:space-between }
+h1 { font-size:1.45rem }
+button { font:inherit; min-height:48px; border-radius:14px; padding: .65rem 1rem; border:0 }
+[hidden] { display:none !important }
+@media (prefers-color-scheme:light) { body { background:#f4f6fc; color:#11182a } }

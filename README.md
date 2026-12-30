@@ -168,6 +168,7 @@ FireSky's settings are on the TV: hold **OK** on the **Settings** tile (or press
 | Streaming country | Where your subscriptions are, for New and Trending. Auto follows the TV |
 | PlayStation tile | Only when the TV sees a PlayStation, always in the dock on a given HDMI port, or off |
 | While you watch | The glance when you hold **≡** in another app, the pause clock and the notes. Can be just the glance, or off |
+| Phone | Off until you pair. Press OK for a one-use code and the list of paired phones. Select a phone and press OK to remove it |
 | New and Trending | Scan the QR code with your phone and paste a free TMDB key there. No typing on the remote |
 | Morning brief | On or off: the brief on the day's first wake and the first after sunset |
 | Home button | Whether Home opens FireSky, and how to set it up if not |
@@ -175,6 +176,10 @@ FireSky's settings are on the TV: hold **OK** on the **Settings** tile (or press
 | Version | Installs a downloaded update, or looks for one |
 
 To arrange the dock, hold **OK** on a tile to move or hide it.
+
+### Connect your phone
+
+On your home Wi-Fi, open **FireSky settings → Phone** on the TV. Scan the code with your camera while it is on screen. When the TV confirms the connection, bookmark the page in that browser. Choose **Show a new code** for another phone. Closing the panel invalidates an unused code. Remove lost phones on the TV. If your TV gets a different network address or you clear your browser data, remove the old entry and scan again.
 
 ### Getting a TMDB API key
 
@@ -248,7 +253,7 @@ Set `tv=` and, if Android Studio hasn't added it, `sdk.dir=` in `local.propertie
 
 ## Privacy
 
-FireSky has no account, no analytics and no server. Everything it learns about your viewing stays on the TV. The TV contacts these services directly:
+FireSky has no account, analytics or cloud server. Your viewing history stays on the TV. The TV contacts these services directly:
 
 | Service | Used for |
 |---|---|
@@ -259,7 +264,11 @@ FireSky has no account, no analytics and no server. Everything it learns about y
 | [CelesTrak](https://celestrak.org) | The space station's orbit |
 | [GitHub](https://github.com/jeffersonaaron25/firesky-launcher/releases) | New releases of FireSky |
 
-When you add a TMDB key from your phone, the TV serves the page itself, on your home network only, and only while the QR code is on screen.
+**Phone is optional.** The Home button service listens on the TV’s private Wi-Fi or Ethernet address on port 48116 only while the code is showing or at least one phone is paired. It works while other apps are open. Do not forward this port. Each code contains a fresh 256-bit secret in the address fragment. The browser removes it from the address bar, remembers it locally and uses AES-256-GCM for requests and replies. The TV remembers which requests it has accepted across restarts. Remove the last phone and close the panel to turn the listener off.
+
+**Use only a trusted home network.** The page itself loads over plain HTTP. Someone already on the network who can tamper with traffic could alter the page as it loads and gain access to the pairing key. The page uses a local copy of [noble-ciphers 2.5.0](app/src/main/assets/phone/noble.LICENSE).
+
+The **New and Trending** code is separate. When you add a TMDB key from your phone, the TV serves the page itself, on your home network only, and only while the QR code is on screen.
 
 The setup grants these permissions over ADB. What they read stays on the TV, except the names of titles, which are looked up on TMDB.
 
