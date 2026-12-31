@@ -90,20 +90,20 @@ class MainActivity : ComponentActivity(), Actions {
                 s.skyTest = i.getStringExtra("sky")
                 val spec = i.getStringExtra("as")
                 if (spec == null) { Picks.drop(); loadTitles(); return }
-                val titles = s.titles; val have = s.apps.mapTo(HashSet()) { it.pkg }; val use = s.useMinutes; val hidden = s.hiddenCards
+                val titles = s.titles; val have = s.apps.mapTo(HashSet()) { it.pkg }; val sky = s.sky(); val week = s.week()
                 lifecycleScope.launch(Dispatchers.IO) {
                     val now = System.currentTimeMillis()
                     val seen = spec.split(';').mapNotNull { p ->
                         val (k, title) = p.trim().split(':', limit = 2).takeIf { it.size == 2 } ?: return@mapNotNull null
-                        val n = k.drop(1).toIntOrNull() ?: 1
+                        val n = k.drop(1).trimEnd('+', '-').toIntOrNull()?.coerceIn(0, 100) ?: 1
                         val at = now - (if (n == 0) 30 else 3) * 86_400_000L
                         when {
                             k.startsWith("t") -> Taste.Seen(title, true, "", 1f, 1f, 0, (1..n).mapTo(HashSet()) { "1x$it" }, at, at)
                             n == 0 -> Taste.Seen(title, false, "", .1f, .1f, 0, HashSet(), at, at)
                             else -> Taste.Seen(title, false, "", 1f, 1f, n, HashSet(), at, at)
-                        }
+                        }.also { it.said = when (k.lastOrNull()) { '+' -> 1; '-' -> -1; else -> 0 } }
                     }
-                    runCatching { Picks.refresh(this@MainActivity, titles, have, use, hidden, seen) }
+                    runCatching { Picks.refresh(this@MainActivity, titles, have, emptyMap(), emptySet(), seen, sky, week) }
                         .onFailure { android.util.Log.w("FireSkyPicks", "couldn't try picks", it) }
                     withContext(Dispatchers.Main) { loadTitles() }
                 }
