@@ -21,6 +21,11 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m16 16 5 5"/></svg>
       <input type="search" id="query" placeholder="Find a film or show" aria-label="Find a film or show" maxlength="160" autocomplete="off" enterkeyhint="search" disabled>
     </label>
+    <div id="lists" role="group" aria-label="Library" hidden>
+      <button data-list="saved" aria-pressed="true">Saved</button>
+      <button data-list="rated" aria-pressed="false">Rated</button>
+      <button data-list="hidden" aria-pressed="false">Not interested</button>
+    </div>
     <p id="message" role="status"></p>
     <button id="retry" hidden>Try again</button>
     <div id="welcome" hidden>
@@ -46,7 +51,9 @@
   <div id="feedback" role="status" hidden></div>
   <nav aria-label="FireSky">
     <button data-page="search" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m16 16 5 5"/></svg>Search</button>
+    <button data-page="picks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3Q10 12 2 13Q10 14 10 22Q11 14 19 13Q11 12 10 3M19 2v6M16 5h6"/></svg>For you</button>
     <button data-page="apps"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>Apps</button>
+    <button data-page="library"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4Q5 2 7 2H17Q19 2 19 4V22L12 17L5 22Z"/></svg>Library</button>
   </nav>
 </body>
 </html>

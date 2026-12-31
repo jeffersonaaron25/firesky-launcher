@@ -68,6 +68,23 @@ internal class PhoneCatalogue(
         return null
     }
 
+    /** Resolve only genuine TMDB IDs from the TV's own hidden list. */
+    suspend fun names(ctx: android.content.Context, titles: List<PhoneTitle>): List<PhoneTitle> = coroutineScope {
+        titles.map { t -> async(workers) {
+            if (t.title.isNotBlank()) return@async t
+            val film = t.key.startsWith("title:m")
+            val id = t.key.drop(7)
+            val name = Details.cached(ctx, t.key)?.title ?: Facts.cached(ctx, t.key)?.title ?:
+                Tmdb.cached(ctx).firstOrNull { it.key == t.key }?.title ?:
+                Picks.cached(ctx)?.cands?.firstOrNull { it.key == t.key }?.title ?:
+                if (!enabled()) null else runCatching {
+                    api(if (film) "movie/$id" else "tv/$id", mapOf("language" to Prefs.language))
+                        .getString(if (film) "title" else "name")
+                }.getOrNull()
+            t.copy(title = name ?: (if (film) "Film #" else "Show #") + id)
+        } }.awaitAll()
+    }
+
     suspend fun search(query: String, apps: Set<String>): List<PhoneTitle> = coroutineScope {
         val results = api("search/multi", mapOf("query" to query, "language" to Prefs.language,
             "include_adult" to "false")).getJSONArray("results")

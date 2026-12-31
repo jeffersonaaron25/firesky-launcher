@@ -53,6 +53,8 @@ object Taste {
         var endAt: Long = 0,
         /** Seen somewhere else, by your word: 1 liked it, -1 didn't. Your word outweighs what the TV saw. */
         var said: Int = 0,
+        /** Last actual observation before/during a rating. Zero means rating only. */
+        var observedAt: Long = lastAt,
     ) {
         val id get() = "${if (series) "t" else "m"}|${Facts.norm(title)}"
     }
@@ -97,6 +99,7 @@ object Taste {
         if (progress > s.max + .05f || (progress >= END && s.max < END)) { s.max = maxOf(s.max, progress); changed = true }
         if (at - s.lastAt > 3_600_000L) changed = true
         s.last = progress
+        s.observedAt = maxOf(s.observedAt, at)
         s.lastAt = maxOf(s.lastAt, at)
         return changed
     }
@@ -107,7 +110,13 @@ object Taste {
     private val io = Executors.newSingleThreadExecutor { Thread(it, "taste").apply { isDaemon = true } }
     private var seen: LinkedHashMap<String, Seen>? = null
 
-    fun init(c: Context) { if (app == null) app = c.applicationContext }
+    @Synchronized
+    fun init(c: Context) {
+        if (app !== c.applicationContext) {
+            app = c.applicationContext
+            seen = null
+        }
+    }
 
     private fun file(c: Context) = File(c.filesDir, "taste.json")
 
@@ -115,13 +124,17 @@ object Taste {
     private fun load(c: Context): LinkedHashMap<String, Seen> = seen ?: LinkedHashMap<String, Seen>().also { m ->
         runCatching {
             val a = JSONArray(file(c).readText())
-            for (n in 0 until a.length()) fromJson(a.getJSONObject(n)).let { m[it.id] = it }
+            for (n in 0 until a.length()) {
+                val entry = fromJson(a.getJSONObject(n))
+                m[if (entry.id in m) entry.key ?: entry.id else entry.id] = entry
+            }
         }
         seen = m
     }
 
     @Synchronized
     private fun save(c: Context) {
+        if (app != null && app !== c.applicationContext) return
         val a = JSONArray().apply { load(c).values.forEach { put(toJson(it)) } }
         val tmp = File(file(c).path + ".part")
         tmp.writeText(a.toString())
@@ -134,7 +147,7 @@ object Taste {
 
     /** Its TMDB key, once found, so it's looked up only once. */
     fun found(c: Context, s: Seen, key: String) = io.execute {
-        synchronized(this) { load(c)[s.id]?.key = key }
+        synchronized(this) { if (s.key == null && load(c)[s.id] === s) s.key = key }
         save(c)
     }
 
@@ -184,6 +197,7 @@ object Taste {
                 val s = m.getOrPut(id) { any = true; Seen(k.title, k.series, Kodi.PKG, 0f, 0f, 0, HashSet(), k.at, k.at) }
                 if (k.series) { for (e in k.episodes) any = s.episodes.add(e) || any }
                 else if (s.ends < k.plays) { s.ends = k.plays; s.max = 1f; s.last = 1f; any = true }
+                s.observedAt = maxOf(s.observedAt, k.at)
                 s.lastAt = maxOf(s.lastAt, k.at)
             }
             any
@@ -195,23 +209,41 @@ object Taste {
      * You've seen [key] somewhere else: in a cinema, on another TV, before FireSky. [liked] says how it
      * went. It counts as watched from now on, so it isn't offered again and what it shares counts.
      */
-    fun say(key: String, title: String, pkg: String, liked: Boolean) {
+    @Synchronized
+    fun say(key: String, title: String, pkg: String, liked: Boolean?) {
         val c = app ?: return
-        val now = System.currentTimeMillis()
-        io.execute {
-            runCatching {
-                synchronized(this) {
-                    val series = key.startsWith("title:t")
-                    val id = "${if (series) "t" else "m"}|${Facts.norm(title)}"
-                    val s = load(c).getOrPut(id) { Seen(title, series, pkg, 0f, 0f, 0, HashSet(), now, now) }
-                    s.key = key
-                    s.said = if (liked) 1 else -1
-                    s.lastAt = maxOf(s.lastAt, now)
-                }
-                save(c)
-                Log.i(TAG, "seen elsewhere, ${if (liked) "liked" else "not liked"}")
-            }.onFailure { Log.w(TAG, "couldn't keep that", it) }
+        val records = load(c)
+        val series = key.startsWith("title:t")
+        val id = "${if (series) "t" else "m"}|${Facts.norm(title)}"
+        // A remake can share a name with a film that has already been rated.
+        val existing = records.entries.firstOrNull { it.value.key == key }
+        if (liked == null) {
+            val entry = existing ?: return
+            val s = entry.value
+            if (s.said == 0) return
+            if (s.observedAt == 0L) records.remove(entry.key) else {
+                s.said = 0
+                s.lastAt = s.observedAt
+            }
+        } else {
+            val now = System.currentTimeMillis()
+            val slot = if (records[id]?.key == null) id else key
+            val s = existing?.value ?: records.getOrPut(slot) {
+                Seen(title, series, pkg, 0f, 0f, 0, HashSet(), now, now, observedAt = 0)
+            }
+            s.key = key
+            s.said = if (liked) 1 else -1
+            s.lastAt = maxOf(s.lastAt, now)
         }
+        // Update the snapshot before returning. Disk work stays on the same queue as viewing.
+        io.execute { runCatching { save(c) }.onFailure { Log.w(TAG, "Couldn't keep rating") } }
+    }
+
+    internal data class Rating(val key: String, val title: String, val liked: Boolean)
+
+    @Synchronized
+    internal fun ratings(c: Context): List<Rating> = load(c).values.mapNotNull {
+        if (it.said == 0 || it.key == null) null else Rating(it.key!!, it.title, it.said > 0)
     }
 
     /** The titles you've said you've seen, by key: they're not offered again. */
@@ -235,7 +267,7 @@ object Taste {
 
     private fun toJson(s: Seen) = JSONObject()
         .put("t", s.title).put("tv", s.series).put("p", s.pkg).put("max", s.max.toDouble()).put("last", s.last.toDouble())
-        .put("ends", s.ends).put("eps", JSONArray(s.episodes.toList())).put("first", s.firstAt).put("at", s.lastAt).put("k", s.key).put("end", s.endAt).put("said", s.said)
+        .put("ends", s.ends).put("eps", JSONArray(s.episodes.toList())).put("first", s.firstAt).put("at", s.lastAt).put("k", s.key).put("end", s.endAt).put("said", s.said).put("observed", s.observedAt)
 
     private fun fromJson(o: JSONObject): Seen {
         val e = o.optJSONArray("eps") ?: JSONArray()
@@ -245,6 +277,9 @@ object Taste {
             if (o.has("k") && !o.isNull("k")) o.optString("k") else null,
             o.optLong("end"),
             o.optInt("said"),
+            // Old, rating-only records have no progress, plays or episodes.
+            o.optLong("observed", if (o.optInt("said") != 0 && o.optDouble("max", 0.0) == 0.0 &&
+                o.optDouble("last", 0.0) == 0.0 && o.optInt("ends") == 0 && e.length() == 0) 0L else o.optLong("at")),
         )
     }
 }

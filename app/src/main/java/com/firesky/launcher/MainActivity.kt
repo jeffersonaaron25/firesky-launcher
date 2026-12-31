@@ -137,7 +137,6 @@ class MainActivity : ComponentActivity(), Actions {
         Passed.init(this)
         s.load(this)
         PhoneHome.active = s
-        s.saidCards = Taste.said(this)
         music(Music.now)
         Music.changed = ::music
         Brief.wake = { woke() }

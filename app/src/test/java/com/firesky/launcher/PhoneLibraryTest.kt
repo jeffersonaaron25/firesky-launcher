@@ -1,0 +1,164 @@
+package com.firesky.launcher
+
+import android.content.Intent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import android.graphics.Bitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
+class PhoneLibraryTest {
+    private val ctx = RuntimeEnvironment.getApplication()
+    private val pkg = "com.netflix.ninja"
+    private val apps = listOf(AppEntry(pkg, "Netflix", Intent(), null, null, Color.Gray))
+    private val opened = mutableListOf<Card>()
+    private val catalogue = PhoneCatalogue({ true }, { path, _ ->
+        when (path) {
+            "search/multi" -> JSONObject("""{"results":[{"media_type":"movie","id":1,"title":"Film"}]}""")
+            "movie/2" -> JSONObject().put("title", "Found by ID")
+            else -> JSONObject().put("watch/providers", JSONObject().put("results", JSONObject()
+                .put(Prefs.region, JSONObject("""{"flatrate":[{"provider_id":8}]}"""))))
+        }
+    }, { mapOf("title:m1" to "https://www.netflix.com/title/42") }, { null })
+    private var active: HomeState? = null
+    private val api = PhoneActions(ctx, catalogue, { apps }, { Hdmi.Inputs() }, { active },
+        Dispatchers.Unconfined, { _, c -> opened.add(c) })
+    private fun state() = HomeState().apply { load(ctx); apps = this@PhoneLibraryTest.apps }
+    private fun call(op: String, value: String = "") = runBlocking {
+        api.handle(JSONObject().put("op", op).put("value", value)) { true }
+    }
+    private fun first(op: String, value: String = "") = call(op, value).getJSONArray("items").getJSONObject(0)
+    private fun send(op: String, row: JSONObject) = assertTrue(call(op, row.getString("ref")).getBoolean("ok"))
+    private fun film(n: Int) = Card("t-title:m$n", Kind.TITLE, pkg, "New", "Film $n", "", Color.Gray, hideId = "title:m$n")
+
+    @Test fun phoneAndRemoteNeverOverwriteEachOtherEvenWithASecondState() {
+        val old = state()
+        val s = state()
+        active = s
+        val result = first("search", "film")
+        send("save", result)
+        assertEquals("Film", s.saved["title:m1"]?.title)
+        old.toggleSaved(film(2))
+        assertEquals(2, s.saved.size)
+        assertEquals(2, call("saved").getJSONArray("items").length())
+        send("remove", first("saved"))
+        assertEquals(setOf("title:m1"), old.saved.keys)
+        active = null
+        send("open", first("saved"))
+        assertEquals("https://www.netflix.com/title/42", opened.single().link)
+        send("hide", result)
+        assertTrue(old.saved.isEmpty())
+        old.hide(film(3), null)
+        assertEquals(setOf("title:m1", "title:m3"), state().hiddenCards)
+        val hidden = call("hidden").getJSONArray("items")
+        send("undo", List(2) { hidden.getJSONObject(it) }.single { it.getString("title") == "Film" })
+        assertEquals(setOf("title:m3"), s.hiddenCards)
+    }
+
+    @Test fun forYouUsesHomesActualSuggestionsAndUndoRestoresEligibility() {
+        val s = state()
+        active = s
+        assertTrue(call("picks").getBoolean("invite"))
+        s.titles = listOf(Tmdb.Item(1, true, "Film", true, pkg, "/art.jpg", 1.0, null))
+        s.thumbs["t-title:m1"] = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888).asImageBitmap()
+        val pick = first("picks")
+        assertEquals("New", pick.getString("reason"))
+        send("open", pick)
+        send("hide", pick)
+        assertFalse(s.tonight().any { it.hideId == "title:m1" })
+        send("undo", first("hidden"))
+        assertTrue(s.tonight().any { it.hideId == "title:m1" })
+        send("save", pick)
+        assertEquals(0, call("picks").getJSONArray("items").length())
+        send("like", pick)
+        assertTrue(s.saved.isEmpty())
+        assertTrue("title:m1" in s.saidCards)
+        send("dislike", first("rated"))
+        assertFalse(first("rated").getBoolean("liked"))
+        send("unrate", first("rated"))
+        assertTrue(Taste.all(ctx).isEmpty())
+        assertTrue(s.saidCards.isEmpty())
+    }
+
+    @Test fun libraryWorksWithNoActivityAndAnExistingSave() {
+        val old = SavedTitle("title:t22", "From before", pkg, null, "/old.jpg", 55, 1)
+        ctx.getSharedPreferences("dock", 0).edit().putString("saved", SavedTitle.encode(listOf(old))).commit()
+        assertEquals("From before", first("saved").getString("title"))
+        val film = first("search", "film")
+        send("open", film)
+        send("save", film)
+        assertEquals(2, call("saved").getJSONArray("items").length())
+        send("remove", first("saved"))
+        send("hide", film)
+        send("undo", first("hidden"))
+        send("dislike", film)
+        send("like", first("rated"))
+        send("unrate", first("rated"))
+        val next = state()
+        assertEquals(old, next.saved.values.single())
+        assertTrue(next.hiddenCards.isEmpty())
+        assertTrue(next.saidCards.isEmpty())
+        assertEquals(1, opened.size)
+    }
+
+    @Test fun coldForYouUsesCachedTitlesAndRespectsRemoteActions() {
+        Tmdb.forget(ctx)
+        File(ctx.filesDir, "titles.json").writeText("""[{"id":1,"title":"Film","movie":true,"new":true,
+            "pkg":"$pkg","art":"/poster.jpg","pop":3.2,"link":""}]""")
+        File(ctx.filesDir, "art").mkdirs()
+        File(ctx.filesDir, "art/poster.jpg").writeText("cached")
+        try {
+            assertEquals("Film", first("picks").getString("title"))
+            val remote = state()
+            remote.hide(film(1), null)
+            assertEquals(0, call("picks").getJSONArray("items").length())
+            send("undo", first("hidden"))
+            assertEquals("Film", first("picks").getString("title"))
+        } finally { Tmdb.forget(ctx) }
+    }
+
+    @Test fun allHiddenTitlesAreReachableAndRemakesHaveIndependentRatings() {
+        val s = state()
+        for (n in 1..15) s.setHidden("title:m$n", "Film $n", true)
+        assertTrue(call("hidden").getBoolean("more"))
+        val page = runBlocking { api.handle(JSONObject().put("op", "hidden").put("page", 1)) { true } }
+        assertEquals(3, page.getJSONArray("items").length())
+        assertFalse(page.getBoolean("more"))
+        s.rate("title:m600", "Remake", pkg, true)
+        s.rate("title:m601", "Remake", pkg, false)
+        assertEquals(2, call("rated").getJSONArray("items").length())
+        s.rate("title:m601", "Remake", pkg, null)
+        assertTrue(first("rated").getBoolean("liked"))
+    }
+
+    @Test fun existingHiddenAndExplicitRatingsSurviveAndPrivateHistoryIsNeverListed() {
+        ctx.getSharedPreferences("dock", 0).edit().putStringSet("cards", setOf("title:m2", "watch:PRIVATE")).commit()
+        val watched = """{"t":"Film","p":"$pkg","max":1,"last":1,"ends":1,"k":"title:m1","said":-1,"at":1000}"""
+        val history = """{"t":"PRIVATE","max":1,"last":1,"ends":1,"k":"title:m3","at":500}"""
+        File(ctx.filesDir, "taste.json").writeText("[$watched,$history]")
+        val s = state()
+        val hidden = call("hidden")
+        assertFalse(hidden.toString().contains("PRIVATE"))
+        assertEquals("Found by ID", first("hidden").getString("title"))
+        assertFalse(call("rated").toString().contains("PRIVATE"))
+        assertFalse(first("rated").getBoolean("liked"))
+        send("like", first("rated"))
+        assertTrue(first("rated").getBoolean("liked"))
+        send("unrate", first("rated"))
+        val seen = Taste.all(ctx).single { it.key == "title:m1" }
+        assertEquals(Taste.Verdict.FINISHED, Taste.verdict(seen, System.currentTimeMillis()))
+        assertEquals(1000, seen.lastAt)
+        assertTrue(s.saidCards.isEmpty())
+        assertEquals(0, call("rated").getJSONArray("items").length())
+    }
+}

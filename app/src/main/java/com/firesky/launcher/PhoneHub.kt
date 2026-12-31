@@ -3,6 +3,7 @@ package com.firesky.launcher
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -128,8 +129,11 @@ internal class PhoneHub(
                 }
                 JSONObject().put("ok", true)
             }
-            "hello" -> JSONObject().put("ok", true)
-            else -> runCatching {
+            else -> if (ctx.getSystemService(PowerManager::class.java)?.isInteractive == false) {
+                JSONObject().put("asleep", true)
+            } else if (request.body.getString("op") == "hello") {
+                JSONObject().put("ok", true)
+            } else runCatching {
                 runBlocking { withTimeout(18_000) { action(request.body, allowed) } }
             }.getOrElse { JSONObject().put("error", "Couldn’t complete that request. Try again.") }
         }

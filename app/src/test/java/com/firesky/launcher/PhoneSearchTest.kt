@@ -69,6 +69,17 @@ class PhoneSearchTest {
         assertFalse(show.toString().contains("https://"))
     }
 
+    @Test fun unavailableTitleCanBeSavedButNeverLaunched() {
+        val r = call("search", "film").getJSONArray("items").getJSONObject(2).getString("ref")
+        assertTrue(call("save", r).getBoolean("ok"))
+        val saved = call("saved").getJSONArray("items").getJSONObject(0)
+        assertEquals("No app", saved.getString("title"))
+        assertFalse(saved.has("open"))
+        assertTrue(call("open", saved.getString("ref")).has("error"))
+        assertTrue(launched.isEmpty())
+        assertEquals(s.saved, SavedTitle.decode(SavedTitle.encode(s.saved.values)))
+    }
+
     @Test fun missingKeyEmptyResultsAndServiceFailureAreDifferent() {
         enabled = false
         assertTrue(call("search", "test").getString("error").contains("New and Trending"))

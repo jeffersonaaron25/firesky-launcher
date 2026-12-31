@@ -185,6 +185,10 @@ Type a film or show on your phone. The TV looks up matches and small posters thr
 
 **Apps** works without a TMDB key. It lists dock apps first, then the rest of All apps and your HDMI sources. Apps hidden from All apps stay hidden.
 
+**For you** shows current Home suggestions and why they fit. On a title there or in Search, choose **•••** for **Save for later**, **Seen it** or **Not interested**. If you’re just getting started, search for a few favourites and mark them as liked.
+
+**Library** lets you open or remove **Saved** titles, undo **Not interested**, and change or remove your own ratings in **Rated**. Removing a rating lets FireSky use what it observed on the TV again. An unavailable title can still be saved on the phone. Only titles with an available app can open on TV. Older hidden titles may show a film or show number until TMDB can supply a name.
+
 ### Getting a TMDB API key
 
 The page your phone opens from the QR code walks through this too.
@@ -255,6 +259,8 @@ Set `tv=` and, if Android Studio hasn't added it, `sdk.dir=` in `local.propertie
 
 `local.properties` can also hold defaults for your own builds: a TMDB key, dock and hidden apps, units and so on (see `local.properties.example`). Builds of your own don't update themselves; releases are built and signed by the release workflow when a version tag is pushed. Releases go up the middle number (`v1.2.0`, `v1.3.0`); the last number is for test builds between releases, built with `-Pfiresky.version=1.2.1` and so on. A release needs its points in [`CHANGELOG.md`](CHANGELOG.md): the TV shows the first three on the update card.
 
+The phone protocol tests in `./gradlew testDebugUnitTest` use Node.js 18 or newer for the bundled JavaScript. With Playwright and Chromium installed, `node tools/test-phone-page.cjs` checks the mobile page with simulated replies. To also exercise two tabs against the local Android test server, run `FIRESKY_BROWSER_TEST=1 ./gradlew testDebugUnitTest --tests "*PhoneLinkTest"` with `CHROMIUM` set to the browser executable. These tests use no TV.
+
 ## Privacy
 
 FireSky has no account, analytics or cloud server. Your viewing history stays on the TV. The TV contacts these services directly:
@@ -269,6 +275,8 @@ FireSky has no account, analytics or cloud server. Your viewing history stays on
 | [GitHub](https://github.com/jeffersonaaron25/firesky-launcher/releases) | New releases of FireSky |
 
 **Phone is optional.** The Home button service listens on the TV’s private Wi-Fi or Ethernet address on port 48116 only while the code is showing or at least one phone is paired. It works while other apps are open. Do not forward this port. Each code contains a fresh 256-bit secret in the address fragment. The browser removes it from the address bar, remembers it locally and uses AES-256-GCM for requests and replies. The TV remembers which requests it has accepted across restarts. Remove the last phone and close the panel to turn the listener off. The page contacts only the TV. Your TV sends title queries to TMDB and passes the query to YouTube only when you choose that action. The TMDB key stays on the TV.
+
+Everyone with a paired browser can open visible apps and inputs, see recommendations, and view or change the household’s saves, hidden suggestions and explicit ratings. The page has no viewing history or logs. Explanations omit the names of previously watched titles. Removing a phone blocks its next request.
 
 **Use only a trusted home network.** The page itself loads over plain HTTP. Someone already on the network who can tamper with traffic could alter the page as it loads and gain access to the pairing key. The page uses a local copy of [noble-ciphers 2.5.0](app/src/main/assets/phone/noble.LICENSE).
 

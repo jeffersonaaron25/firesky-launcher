@@ -26,6 +26,8 @@ internal class PhoneActions(
     // A phone can refer to a result, never supply its own title, package, URL or artwork.
     private val targets = android.util.LruCache<String, PhoneTitle>(256)
 
+    private val library = PhoneLibrary(ctx, catalogue, ::item)
+
     private fun error(message: String) = JSONObject().put("error", message)
     private fun opened(ok: Boolean) = if (ok) JSONObject().put("ok", true) else error("Couldn’t open that on your TV.")
 
@@ -40,7 +42,7 @@ internal class PhoneActions(
         }
         return JSONObject().put("ref", ref).put("title", t.title).put("year", t.year)
             .put("kind", if (t.key.startsWith("title:m")) "Film" else "Show")
-            .put("poster", t.poster).put("service", service).put("open", button)
+            .put("reason", t.reason).put("poster", t.poster).put("service", service).put("open", button)
     }
 
     private fun Card.ref() = pkg ?: "input-$port"
@@ -68,7 +70,12 @@ internal class PhoneActions(
         val sources = if (op == "apps" || op == "app" && value.startsWith("input-")) inputs() else null
         return withContext(main) {
             if (!allowed()) return@withContext error("Phone removed")
-            val s = home() ?: HomeState().apply { load(ctx) }
+            val active = home()
+            val s = active ?: HomeState().apply {
+                Passed.init(ctx)
+                load(ctx)
+                relearn = { Picks.invalidate(ctx) }
+            }
             s.apps = installed
             if (sources != null) s.hdmi = sources
             val available = s.shownApps.associateBy { it.pkg }
@@ -84,7 +91,9 @@ internal class PhoneActions(
                     opened(t != null && t.pkg in available && launch(s,
                         Card("t-" + t.key, Kind.TITLE, t.pkg, "", t.title, "", Color.Gray, hideId = t.key, link = t.link)))
                 }
-                else -> error("Unknown action")
+                "picks", "saved", "rated", "hidden" ->
+                    library.list(op, body.optInt("page"), s, active != null, available)
+                else -> library.change(op, targets.get(value), s)
             }
         }
     }

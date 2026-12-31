@@ -285,6 +285,9 @@ object Picks {
         JSONObject(file(ctx).readText()).takeIf { it.optInt("v") == VERSION }?.let(::fromJson)
     }.getOrNull()?.also { held = it }
 
+    /** A phone edited preferences while Home wasn't running. Relearn on the next load. */
+    fun invalidate(ctx: Context) { file(ctx).setLastModified(0L) }
+
     fun stale(ctx: Context) = cached(ctx) == null || System.currentTimeMillis() - file(ctx).lastModified() > MAX_AGE_MS
 
     fun forget(ctx: Context) { held = null; file(ctx).delete() }
