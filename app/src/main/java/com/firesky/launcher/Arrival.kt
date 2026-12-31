@@ -29,6 +29,19 @@ internal fun wakeSource(line: String): WakeSource {
 internal fun skipWake(source: WakeSource, appStarted: Boolean) =
     source == WakeSource.HDMI || source == WakeSource.CAST || (source == WakeSource.VOICE && appStarted)
 
+internal enum class WayBack { WAIT, MOVE, START }
+
+/**
+ * How to bring the home screen back. Android holds a new start back for five seconds after Home, but
+ * moves a task that's already there at once, so that comes first. Pressed on the home screen itself,
+ * Home is heard before Amazon's home has covered it, and there's nothing to move until it has.
+ */
+internal fun wayBack(attempt: Int, front: Boolean, moved: Boolean) = when {
+    moved -> WayBack.START
+    front -> if (attempt == 1) WayBack.WAIT else WayBack.START
+    else -> WayBack.MOVE
+}
+
 /** One request on the main looper. A successful binder call alone doesn't mean an activity started.
  * The deadline is measured from the first request and never extended by retries. [allowed] is asked
  * once: retries are the same attempt to open, so one slow wake can't use up the guard and leave the

@@ -14,6 +14,16 @@ import java.util.concurrent.TimeUnit
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class WakeTest {
+    @Test fun homeOnTheHomeScreenWaitsToBeCoveredAndThenMovesTheTaskInsteadOfStartingAgain() {
+        assertEquals(WayBack.WAIT, wayBack(1, front = true, moved = false))
+        assertEquals(WayBack.MOVE, wayBack(1, front = false, moved = false))
+        // The wait ran out, or the first try had nothing to move: still a move before a held-back start.
+        assertEquals(WayBack.MOVE, wayBack(2, front = false, moved = false))
+        // Moved without an answer, or never covered at all: a start.
+        assertEquals(WayBack.START, wayBack(2, front = false, moved = true))
+        assertEquals(WayBack.START, wayBack(2, front = true, moved = false))
+    }
+
     @Test fun aResumedAppAloneNeverOwnsTheWake() {
         fun skip(reason: String, started: Boolean = false) =
             skipWake(wakeSource("Waking up from sleep (uid=1000, reason=$reason)..."), started)
