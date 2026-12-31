@@ -8,12 +8,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
+import java.util.concurrent.ConcurrentHashMap
 
 internal typealias PhoneAction = suspend (JSONObject, () -> Boolean) -> JSONObject
 
@@ -58,6 +65,8 @@ internal class PhoneHub(
         private set
     var index by mutableIntStateOf(0)
     private var panel = false
+    private val work = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val searches = ConcurrentHashMap<String, CompletableDeferred<JSONObject>>()
 
     fun start() = refresh()
 
@@ -110,6 +119,30 @@ internal class PhoneHub(
     fun stop() {
         stopped = true
         hide()
+        work.cancel()
+    }
+
+    /**
+     * Someone typing sends a search every few letters, and only the last one matters. Each tab's
+     * newest search takes the place of the one before, which answers at once and does no more work.
+     * Left to finish, on a TV they'd use up the connections, and the page would say it can't reach it.
+     */
+    private fun run(request: PhoneRequest, allowed: () -> Boolean): JSONObject {
+        val answer = CompletableDeferred<JSONObject>()
+        val job = work.launch {
+            answer.complete(runCatching { withTimeout(18_000) { action(request.body, allowed) } }
+                .getOrElse { JSONObject().put("error", "Couldn’t complete that request. Try again.") })
+        }
+        answer.invokeOnCompletion { if (it != null) job.cancel() }
+        val tab = (request.id + request.body.optString("tab").take(24)).takeIf { request.body.getString("op") == "search" }
+        if (tab != null) searches.put(tab, answer)?.cancel()
+        return try {
+            runBlocking { withTimeout(20_000) { answer.await() } }
+        } catch (_: Exception) {
+            JSONObject().put("stale", true)
+        } finally {
+            if (tab != null) searches.remove(tab, answer)
+        }
     }
 
     private fun exchange(text: String): String? {
@@ -133,9 +166,7 @@ internal class PhoneHub(
                 JSONObject().put("asleep", true)
             } else if (request.body.getString("op") == "hello") {
                 JSONObject().put("ok", true)
-            } else runCatching {
-                runBlocking { withTimeout(18_000) { action(request.body, allowed) } }
-            }.getOrElse { JSONObject().put("error", "Couldn’t complete that request. Try again.") }
+            } else run(request, allowed)
         }
         if (!allowed()) return null
         return request.reply(result).toString()

@@ -1,7 +1,10 @@
 package com.firesky.launcher
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -106,6 +109,7 @@ internal class PhoneServer(
         val length = headers["content-length"]?.toIntOrNull() ?: 0
         if (length !in 0..8192) return reply(socket, 413)
         if (method == "GET" && length == 0) {
+            if (path == "/icon.png") return reply(socket, 200, icon, "image/png")
             val file = files[path] ?: return reply(socket, 404)
             val type = when (file.substringAfterLast('.')) {
                 "js" -> "text/javascript"
@@ -132,14 +136,23 @@ internal class PhoneServer(
         reply(socket, 200, result.toByteArray(), "application/json")
     }
 
+    /** FireSky's own icon, for one on the phone's home screen. It fills the square: phones round it themselves. */
+    private val icon by lazy {
+        val b = Bitmap.createBitmap(180, 180, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        c.drawColor(0xFF1A1636.toInt())
+        ctx.getDrawable(R.drawable.icon)?.apply { setBounds(-8, -8, 188, 188); draw(c) }
+        ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.PNG, 100, it); b.recycle() }.toByteArray()
+    }
+
     private fun reply(s: Socket, status: Int, data: ByteArray = byteArrayOf(), type: String = "text/plain") {
         val headers = listOf(
             "HTTP/1.1 $status " + if (status == 200) "OK" else "Rejected",
-            "Content-Type: $type; charset=utf-8", "Content-Length: " + data.size,
+            "Content-Type: $type" + if (type.startsWith("image")) "" else "; charset=utf-8", "Content-Length: " + data.size,
             "Connection: close", "Cache-Control: no-store", "Referrer-Policy: no-referrer",
             "X-Content-Type-Options: nosniff", "Cross-Origin-Resource-Policy: same-origin",
             "Content-Security-Policy: default-src 'none'; base-uri 'none'; frame-ancestors 'none'; " +
-                "form-action 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'self'",
+                "form-action 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'",
         )
         s.getOutputStream().apply {
             write(headers.joinToString("\r\n", postfix = "\r\n\r\n").toByteArray())

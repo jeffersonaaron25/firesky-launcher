@@ -108,6 +108,42 @@ class PhoneLinkTest {
         }
     }
 
+    @Test fun aNewSearchTakesThePlaceOfTheOneBeforeButNotOfAnotherTabs() {
+        val done = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        val slow = PhoneHub(ctx, { address }, 0) { body, _ ->
+            val value = body.optString("value")
+            if (value != "last") kotlinx.coroutines.delay(1500)
+            done += value
+            JSONObject().put("items", value)
+        }
+        slow.show()
+        try {
+            val (id, key) = slow.code!!.substringAfter('#').split('.')
+            val host = "127.0.0.1:" + slow.port
+            var n = 0L
+            fun ask(op: String, value: String = "", tab: String = "a"): JSONObject {
+                val seq = synchronized(this) { ++n }
+                val sealed = PhoneWire.seal(id, key, seq, "request", JSONObject().put("op", op).put("value", value).put("tab", tab)).toString()
+                val reply = Socket(address, slow.port).use {
+                    it.soTimeout = 6000
+                    it.getOutputStream().write("POST /api HTTP/1.1\r\nHost: $host\r\nOrigin: http://$host\r\nContent-Length: ${sealed.length}\r\n\r\n$sealed".toByteArray())
+                    it.getInputStream().bufferedReader().readText()
+                }
+                assertTrue(reply.lines().first(), reply.startsWith("HTTP/1.1 200"))
+                return JSONObject(reply.substringAfter("\r\n\r\n"))
+            }
+            ask("pair")
+            // More letters than there are connections, each before the one before it is answered.
+            val typing = List(PhoneServer.LIMIT * 2) { i -> kotlin.concurrent.thread { ask("search", "letter $i") }.also { Thread.sleep(60) } }
+            val other = kotlin.concurrent.thread { ask("search", "other", tab = "b") }
+            Thread.sleep(60)
+            ask("search", "last")
+            typing.forEach { it.join() }
+            other.join()
+            assertEquals(listOf("last", "other"), done.toList())
+        } finally { slow.stop() }
+    }
+
     @Test fun actualBrowserCodeAndKotlinCanExchangeSealedMessages() {
         hub.show()
         try {

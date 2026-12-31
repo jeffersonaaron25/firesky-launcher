@@ -4,7 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark light">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>FireSky</title>
+  <link rel="apple-touch-icon" href="/icon.png">
+  <link rel="icon" href="/icon.png">
   <link rel="stylesheet" href="/page.css">
   <script defer src="/noble.js"></script>
   <script defer src="/wire.js"></script>
@@ -44,7 +48,9 @@
         <path fill="#1a203e" d="m0 96 65 13 45 21 52 4L54 162H0zM340 88l-69 22-65 18 53 9-71 25h152z"/>
       </svg>
       <h2>Pick something for your TV</h2>
-      <p>Search here or open an app below. Bookmark this page to come back anytime.</p>
+      <p>Search here or open an app below.</p>
+      <button id="keep">Keep FireSky on your home screen</button>
+      <p id="how" role="status" hidden></p>
     </div>
     <div id="results"></div>
   </main>

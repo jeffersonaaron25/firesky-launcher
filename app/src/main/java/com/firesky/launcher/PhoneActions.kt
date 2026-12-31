@@ -42,7 +42,8 @@ internal class PhoneActions(
         }
         return JSONObject().put("ref", ref).put("title", t.title).put("year", t.year)
             .put("kind", if (t.key.startsWith("title:m")) "Film" else "Show")
-            .put("reason", t.reason).put("poster", t.poster).put("service", service).put("open", button)
+            .put("reason", t.reason).put("poster", t.poster).put("open", button)
+            .put("service", if (t.unsure) "Couldn’t check your apps" else service?.let { if (t.paid) "$it, to rent or buy" else it })
     }
 
     private fun Card.ref() = pkg ?: "input-$port"
@@ -52,13 +53,16 @@ internal class PhoneActions(
             dock.filter { it.port > 0 }
     }
 
-    private suspend fun search(query: String, visible: Map<String, AppEntry>): JSONObject {
+    /** What's already been said about a title, so search doesn't offer to save it twice. */
+    private fun HomeState.mark(key: String) = when (key) { in saved -> "saved"; in hiddenCards -> "hidden"; in saidCards -> "rated"; else -> null }
+
+    private suspend fun search(query: String, visible: Map<String, AppEntry>, s: HomeState): JSONObject {
         val result = JSONObject().put("youtube", YOUTUBE in visible)
         if (!catalogue.enabled()) return result.put("error", "On your TV, open FireSky settings → New and Trending to add your TMDB key.")
         if (query.isBlank()) return result
         return runCatching {
-            val titles = catalogue.search(query, visible.keys)
-            result.put("items", JSONArray(titles.map { item(it, visible) }))
+            val titles = withContext(Dispatchers.IO) { catalogue.search(query, visible.keys) }
+            result.put("items", JSONArray(titles.map { item(it, visible).put("mark", s.mark(it.key)) }))
         }.getOrElse { result.put("error", "TMDB isn’t available right now. Try again shortly.") }
     }
 
@@ -80,7 +84,7 @@ internal class PhoneActions(
             if (sources != null) s.hdmi = sources
             val available = s.shownApps.associateBy { it.pkg }
             when (op) {
-                "search" -> withContext(Dispatchers.IO) { search(value, available) }
+                "search" -> search(value, available, s)
                 "apps" -> JSONObject().put("items", JSONArray(s.grid().map {
                     JSONObject().put("ref", it.ref()).put("title", it.title).put("input", it.port)
                 }))

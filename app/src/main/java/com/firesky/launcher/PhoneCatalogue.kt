@@ -14,6 +14,10 @@ internal data class PhoneTitle(
     val key: String, val title: String, val pkg: String?, val link: String? = null,
     val year: String = "", val backdrop: String? = null, val minutes: Int = 0,
     val poster: String? = null, val reason: String = "",
+    /** Only to rent or buy there. */
+    val paid: Boolean = false,
+    /** TMDB didn't say in time which apps have it. */
+    val unsure: Boolean = false,
 )
 
 private fun smallPoster(path: String): String? {
@@ -48,7 +52,8 @@ internal class PhoneCatalogue(
     private val poster: (String) -> String? = ::smallPoster,
 ) {
     private val workers = Dispatchers.IO.limitedParallelism(4)
-    private fun provider(info: JSONObject, apps: Set<String>): String? {
+    /** The first of the TV's apps to have it, and whether it's only to rent or buy there. */
+    private fun provider(info: JSONObject, apps: Set<String>): Pair<String, Boolean>? {
         val local = info.optJSONObject("watch/providers")?.optJSONObject("results")
             ?.optJSONObject(Prefs.region) ?: return null
         for (type in listOf("flatrate", "free", "ads", "rent", "buy")) {
@@ -62,7 +67,7 @@ internal class PhoneCatalogue(
                     2100 -> "com.amazon.firebat"
                     else -> Tmdb.pkgOf(id) ?: continue
                 }
-                if (pkg in apps) return pkg
+                if (pkg in apps) return pkg to (type == "rent" || type == "buy")
             }
         }
         return null
@@ -99,11 +104,14 @@ internal class PhoneCatalogue(
                 val type = row.getString("media_type")
                 val film = type == "movie"
                 val id = row.getInt("id")
-                val info = api("$type/$id", mapOf("append_to_response" to "watch/providers", "language" to Prefs.language))
-                PhoneTitle(Details.key(film, id), row.getString(if (film) "title" else "name"), provider(info, apps),
+                // One title TMDB is slow about shouldn't lose the others.
+                val info = runCatching { api("$type/$id", mapOf("append_to_response" to "watch/providers", "language" to Prefs.language)) }.getOrNull()
+                val offer = info?.let { provider(it, apps) }
+                PhoneTitle(Details.key(film, id), row.getString(if (film) "title" else "name"), offer?.first,
+                    paid = offer?.second == true, unsure = info == null,
                     year = row.optString(if (film) "release_date" else "first_air_date").take(4).filter(Char::isDigit),
                     backdrop = row.optString("backdrop_path").takeIf { it.startsWith("/") },
-                    minutes = if (film) info.optInt("runtime") else info.optJSONArray("episode_run_time")?.optInt(0) ?: 0)
+                    minutes = (if (film) info?.optInt("runtime") else info?.optJSONArray("episode_run_time")?.optInt(0)) ?: 0)
             }
         }.awaitAll()
         val direct = titles.mapNotNull {

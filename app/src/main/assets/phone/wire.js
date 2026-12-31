@@ -24,7 +24,9 @@ const phoneWire = (() => {
     return JSON.parse(new TextDecoder().decode(gcm.decrypt(decode(reply.box))));
   }
   // A read/write transaction serializes the increments across all tabs. Resolve only on commit.
-  function next(id) {
+  // Numbers start at the time of day and go up by one, so storage that was cleared, restored from a
+  // backup, or belongs to an icon on the home screen is still ahead of what the TV has seen.
+  function next(id, jump) {
     return new Promise((resolve, reject) => {
       const req = indexedDB.open('firesky', 1);
       req.onupgradeneeded = () => req.result.createObjectStore('sequence');
@@ -36,7 +38,7 @@ const phoneWire = (() => {
         let number;
         const read = store.get(id);
         read.onsuccess = () => {
-          number = (read.result || 0) + 1;
+          number = Math.max((read.result || 0) + 1, jump || !read.result ? Date.now() : 0);
           store.put(number, id);
         };
         tx.oncomplete = () => { db.close(); resolve(number); };
@@ -45,11 +47,18 @@ const phoneWire = (() => {
     });
   }
   async function send(code, body, signal) {
-    const frame = seal(code, await next(code.split('.')[0]), body);
-    const res = await fetch('/api', {
-      method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', signal,
-      headers: {'Content-Type': 'application/json'}, body: JSON.stringify(frame)
-    });
+    const id = code.split('.')[0];
+    let frame, res;
+    // Refused once may only mean this copy of the page has fallen behind. The TV did nothing with
+    // it, so it's safe to ask again from further on.
+    for (const jump of body.op === 'pair' ? [false] : [false, true]) {
+      frame = seal(code, await next(id, jump), body);
+      res = await fetch('/api', {
+        method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', signal,
+        headers: {'Content-Type': 'application/json'}, body: JSON.stringify(frame)
+      });
+      if (res.status !== 403) break;
+    }
     if (!res.ok) throw Error(String(res.status));
     return open(code, frame, await res.json());
   }

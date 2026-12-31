@@ -307,9 +307,9 @@ private fun PhonePanel() {
             Spacer(Modifier.height(z.d(14)))
             T(when {
                 hub == null -> "The FireSky Home button service needs to be running."
-                hub.connected != null -> "Bookmark the page on your phone to come back."
+                hub.connected != null -> "On your phone, keep FireSky on your home screen to come back."
                 qr == null -> "Connect the TV to your home network and try again."
-                else -> "On your home Wi-Fi, scan the code with your camera.\nOnly pair phones you trust. Bookmark the page for later."
+                else -> "On your home Wi-Fi, scan the code with your camera.\nOnly pair phones you trust."
             }, 22f, 400, .8f, lines = 2)
             Spacer(Modifier.height(z.d(24)))
             val start = (index - 3).coerceIn(0, (names.size - 5).coerceAtLeast(0))

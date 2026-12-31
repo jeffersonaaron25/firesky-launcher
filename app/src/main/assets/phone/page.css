@@ -29,7 +29,8 @@ button { font-weight:600; cursor:pointer; padding:.65rem 1rem; background:var(--
 button:active, button:disabled { opacity:.65 }
 #welcome { max-width:28rem; text-align:center; margin:2.5rem auto }
 #welcome svg { border-radius:1.2rem; width:100%; height:auto; stroke:none; margin-bottom:1rem }
-#welcome p { max-width:21rem; margin:.5rem auto }
+#welcome p { max-width:21rem; margin:.5rem auto 1rem }
+.old { opacity:.5 }
 article { padding:1rem 0; border-bottom:1px solid var(--line); gap:1rem; align-items:flex-start; overflow-wrap:anywhere }
 article img { width:24%; border-radius:.7rem; aspect-ratio:2/3; object-fit:cover }
 article div { flex:1; min-width:0 }

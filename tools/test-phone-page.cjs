@@ -45,7 +45,8 @@ async function test(browser) {
   assert.equal(page.url(), site);
   const input = page.getByRole('searchbox');
   await input.fill('slow');
-  await page.waitForFunction(() => document.body.textContent.includes('Searching'));
+  await page.getByText('Searching…').waitFor();
+  while (!finishSlow) await page.waitForTimeout(20);
   await input.fill('f');
   await input.fill('fi');
   await input.fill('film');
@@ -57,12 +58,28 @@ async function test(browser) {
   assert.deepEqual(calls.filter(c => c.op === 'search' && c.value).map(c => c.value), ['slow','film']);
   await page.getByRole('button',{name:/Search YouTube/}).click();
   assert(calls.some(c => c.op === 'youtube' && c.value === 'film'));
+  // Typing on keeps the last results, dimmed, until the next ones are in.
+  finishSlow = null;
+  await input.fill('slow');
+  while (!finishSlow) await page.waitForTimeout(20);
+  assert.equal(await page.getByText(title).count(), 1);
+  assert.equal(await page.locator('#results.old').count(), 1);
+  finishSlow({items:[fixture]});
+  await page.locator('#results:not(.old)').waitFor();
+  // The key is in the address only while an icon is being made.
+  await input.fill('');
+  await page.getByRole('button',{name:/home screen/}).click();
+  assert.equal(await page.evaluate(() => location.hash), '#' + code);
+  await input.fill('film');
+  assert.equal(await page.evaluate(() => location.hash), '');
+  await page.getByText(title, {exact:true}).waitFor();
   await page.getByRole('button',{name:'Apps',exact:true}).click();
   await page.getByRole('button',{name:/Netflix/}).click();
   assert(calls.some(c => c.op === 'app' && c.value === 'n'));
   await page.getByRole('button',{name:'Search',exact:true}).click();
   await page.getByRole('button',{name:/More actions/}).click();
   await page.getByRole('button',{name:/Save for later/}).click();
+  await page.locator('article .reason', {hasText:'Saved'}).waitFor();
   await page.getByRole('button',{name:'For you'}).click();
   await page.getByText('For the rain').waitFor();
   await page.getByRole('button',{name:/More actions/}).click();

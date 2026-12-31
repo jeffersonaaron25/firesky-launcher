@@ -30,8 +30,10 @@ class PhoneSearchTest {
     private val launched = mutableListOf<Card>()
     private var enabled = true
     private var down = false
+    private var slow = ""
+    private var offer = "flatrate"
     private val catalogue = PhoneCatalogue({ enabled }, { path, params ->
-        check(!down)
+        check(!down && path != slow)
         if (path == "search/multi") {
             if (params["query"] == "none") JSONObject().put("results", JSONArray())
             else JSONObject("""{"results":[{"media_type":"movie","id":1,"title":"No app"},
@@ -39,7 +41,7 @@ class PhoneSearchTest {
                 {"media_type":"tv","id":2,"name":"<b>No HTML</b>","first_air_date":"2012-05-02","poster_path":"/a.jpg"},
                 {"media_type":"movie","id":3,"title":"Film","release_date":"2020-01-01"}]}""")
         } else {
-            val country = JSONObject().put("flatrate", JSONArray().put(JSONObject().put("provider_id", if (path == "movie/1") 999 else 8)))
+            val country = JSONObject().put(offer, JSONArray().put(JSONObject().put("provider_id", if (path == "movie/1") 999 else 8)))
             JSONObject().put("runtime", 90).put("watch/providers", JSONObject().put("results", JSONObject().put(Prefs.region, country)))
         }
     }, { mapOf("title:t2" to "https://www.netflix.com/title/234") }, { "data:image/jpeg;base64,AQ==" })
@@ -90,7 +92,37 @@ class PhoneSearchTest {
         assertTrue(call("search", "film").getString("error").contains("TMDB"))
     }
 
+    @Test fun oneSlowLookupKeepsTheOthersAndDoesntSayTheTitleIsMissing() {
+        slow = "movie/3"
+        val items = call("search", "film").getJSONArray("items")
+        val row = (0 until items.length()).map(items::getJSONObject).single { it.getString("title") == "Film" }
+        assertEquals(3, items.length())
+        assertEquals("Couldn’t check your apps", row.getString("service"))
+        assertFalse(row.has("open"))
+        assertEquals("Netflix", items.getJSONObject(0).getString("service"))
+    }
+
+    @Test fun aRentalSaysSo() {
+        offer = "rent"
+        assertEquals("Netflix, to rent or buy", call("search", "film").getJSONArray("items").getJSONObject(0).getString("service"))
+    }
+
+    @Test fun searchShowsWhatsAlreadySavedRatedOrHidden() {
+        fun row(title: String) = call("search", "film").getJSONArray("items").let { a -> (0 until a.length()).map(a::getJSONObject).single { it.getString("title") == title } }
+        assertFalse(row("Film").has("mark"))
+        call("save", row("Film").getString("ref"))
+        assertEquals("saved", row("Film").getString("mark"))
+        call("hide", row("Film").getString("ref"))
+        assertEquals("hidden", row("Film").getString("mark"))
+        call("undo", row("Film").getString("ref"))
+        call("like", row("Film").getString("ref"))
+        assertEquals("rated", row("Film").getString("mark"))
+    }
+
     @Test fun appsFollowTheDockAndLaunchOnlyVisibleCurrentTargets() {
+        // A build of your own can always show a PlayStation, by its local.properties.
+        Prefs.init(ctx)
+        Prefs.set(Prefs.PS5, "0")
         val items = call("apps").getJSONArray("items")
         assertEquals(listOf("extra", "Netflix", YOUTUBE, "Xbox"), List(items.length()) { items.getJSONObject(it).getString("title") })
         assertTrue(call("app", items.getJSONObject(3).getString("ref")).getBoolean("ok"))
