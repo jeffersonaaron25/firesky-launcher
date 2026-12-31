@@ -56,3 +56,7 @@ nav [aria-current] { color:var(--accent) }
 .actions [aria-pressed=true] { box-shadow:inset 0 0 0 2px var(--accent); color:var(--accent) }
 .pages { margin-top:1rem; justify-content:space-between }
 article .reason { color:var(--accent); font-size:.88rem; font-weight:550 }
+
+article .less { color:var(--accent); background:none; padding:0 .2rem; font-size:.9rem; text-decoration:underline; text-underline-offset:.25em; margin-bottom:.25rem }
+article:has(.less) p.reason { margin-bottom:0 }
+article.preference { align-items:center }

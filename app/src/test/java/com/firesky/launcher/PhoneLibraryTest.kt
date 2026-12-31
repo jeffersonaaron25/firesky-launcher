@@ -90,6 +90,42 @@ class PhoneLibraryTest {
         assertTrue(s.saidCards.isEmpty())
     }
 
+    @Test fun lessOfThisFollowsTheActualReasonAndCanBeUndoneWithoutHidingOrRating() {
+        val s = state()
+        active = s
+        val director = Facts.Tag("director", "Wen Glasspool")
+        val weight = Picks.Weight(director.id, director.name, director.role, 2f,
+            mutableListOf(Picks.From("PRIVATE", "director", "", true)))
+        s.pool = Picks.Pool(mapOf(director.id to weight), (1..2).map {
+            Picks.Cand("title:m$it", "Forest $it", pkg, "", null, listOf(director), 7.0, 200)
+        }, 0)
+        for (n in 1..3) s.thumbs["t-title:m$n"] = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).asImageBitmap()
+        s.titles = listOf(Tmdb.Item(3, true, "Feed", true, pkg, "/art.jpg", 1.0, null))
+        val row = first("picks")
+        assertTrue(row.getString("reason").contains(director.name))
+        assertFalse(row.toString().contains("PRIVATE"))
+        assertTrue(call("less", director.id).has("error"))
+        send("less", row)
+        assertEquals("Feed", first("picks").getString("title"))
+        assertEquals(1, call("picks").getInt("reduced"))
+        assertEquals(director.name, state().less[director.id])
+        assertTrue(ctx.getSharedPreferences("dock", 0).getString("less", "")!!.contains(director.name))
+        assertTrue(s.hiddenCards.isEmpty() && s.saidCards.isEmpty())
+        val entry = first("reasons")
+        assertEquals(director.name, entry.getString("title"))
+        assertFalse(entry.toString().contains("PRIVATE"))
+        active = null
+        send("restore", entry)
+        assertEquals(0, call("reasons").getJSONArray("items").length())
+        assertTrue(s.less.isEmpty())
+        active = s
+        assertEquals(3, call("picks").getJSONArray("items").length())
+        send("less", call("picks").getJSONArray("items").getJSONObject(2))
+        assertEquals(2, call("picks").getJSONArray("items").length())
+        send("restore", first("reasons"))
+        assertEquals(3, call("picks").getJSONArray("items").length())
+    }
+
     @Test fun libraryWorksWithNoActivityAndAnExistingSave() {
         val old = SavedTitle("title:t22", "From before", pkg, null, "/old.jpg", 55, 1)
         ctx.getSharedPreferences("dock", 0).edit().putString("saved", SavedTitle.encode(listOf(old))).commit()

@@ -95,7 +95,7 @@ internal class PhoneActions(
                     opened(t != null && t.pkg in available && launch(s,
                         Card("t-" + t.key, Kind.TITLE, t.pkg, "", t.title, "", Color.Gray, hideId = t.key, link = t.link)))
                 }
-                "picks", "saved", "rated", "hidden" ->
+                "picks", "saved", "rated", "hidden", "reasons" ->
                     library.list(op, body.optInt("page"), s, active != null, available)
                 else -> library.change(op, targets.get(value), s)
             }

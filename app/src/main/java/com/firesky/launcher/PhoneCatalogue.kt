@@ -19,6 +19,8 @@ internal data class PhoneTitle(
     val paid: Boolean = false,
     /** TMDB didn't say in time which apps have it. */
     val unsure: Boolean = false,
+    /** Only the TV can issue feedback targets. Neither field is a viewing record. */
+    val reasonId: String = "", val subject: String = "",
 )
 
 private fun smallPoster(path: String): String? {
@@ -61,9 +63,6 @@ internal class PhoneCatalogue(
             val offers = local.optJSONArray(type) ?: continue
             for (i in 0 until offers.length()) {
                 val pkg = when (val id = offers.getJSONObject(i).optInt("provider_id")) {
-                    337 -> "com.disney.disneyplus"
-                    386, 387 -> "com.peacocktv.peacockandroid"
-                    531 -> "com.cbs.ott"
                     1796 -> "com.netflix.ninja"
                     2100 -> "com.amazon.firebat"
                     else -> Tmdb.pkgOf(id) ?: continue

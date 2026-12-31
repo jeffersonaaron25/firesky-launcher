@@ -50,6 +50,8 @@ data class Card(
     val why: String = "",
     val saved: Boolean = false,
     val unstartedEpisode: Boolean = false,
+    val reasonId: String = "",
+    val subject: String = "",
 )
 
 /** The first suggestion ends the short row. New episodes and everything you're midway through stay. */
@@ -231,6 +233,16 @@ class HomeState {
     // Reads and edits run on the main thread, so a later full-set write cannot undo a phone edit.
     private var library = Library()
     internal val saved get() = library.saved
+    internal val less get() = library.less
+    internal var warmPicks: () -> Unit = {}
+
+    internal fun setReason(id: String, subject: String, reduce: Boolean) {
+        library.less = if (reduce) less + (id to subject) else less - id
+        layout?.less = less
+        warmPicks()
+    }
+
+    internal fun allowFeed(t: Tmdb.Item) = (if (t.isNew) "new" else "trending") !in less
     /** What's been learned from watching, and the titles picks are made from. */
     var pool by mutableStateOf<Picks.Pool?>(null)
     /** A pretend sky for trying the weather's pick out over adb; "none" for no story. */
@@ -477,13 +489,14 @@ class HomeState {
         val bookmarks = savedCards(unavailable, now)
         val gone = if (saved.isEmpty()) unavailable else unavailable + (saved.keys - bookmarks.keys)
         val skip = gone + Passed.resting()
-        val chosen = pool?.let { p -> Picks.row(p, sky(), room, skip, { it.pkg !in hiddenApps && app(it.pkg) != null && hasArt(it.key) }, week()) }.orEmpty()
+        val chosen = pool?.let { p -> Picks.row(p, sky(), room, skip, { it.pkg !in hiddenApps && app(it.pkg) != null && hasArt(it.key) }, week(), less.keys) }.orEmpty()
         val picked = chosen.map { p ->
             val a = app(p.cand.pkg)!!
-            Card("t-${p.cand.key}", Kind.TITLE, p.cand.pkg, p.tag, p.cand.title, "", hues["t-${p.cand.key}"] ?: a.hue, hideId = p.cand.key, link = p.cand.link, why = p.why)
+            Card("t-${p.cand.key}", Kind.TITLE, p.cand.pkg, p.tag, p.cand.title, "", hues["t-${p.cand.key}"] ?: a.hue, hideId = p.cand.key, link = p.cand.link, why = p.why,
+                reasonId = p.reasonId, subject = p.subject)
         }
         val taken = chosen.mapTo(HashSet()) { it.cand.key }
-        val usable = titles.filter { it.pkg !in hiddenApps && app(it.pkg) != null && hasArt(it.key) && it.key !in taken }
+        val usable = titles.filter { allowFeed(it) && it.pkg !in hiddenApps && app(it.pkg) != null && hasArt(it.key) && it.key !in taken }
         var feed = Tmdb.pick(usable, useMinutes, skip, room - picked.size)
         // Resting cards come back before the row goes short: stepping aside is for making way.
         if (picked.size + feed.size < room && skip.size > gone.size) {
@@ -492,7 +505,8 @@ class HomeState {
         }
         val suggestions = picked + feed.map { t ->
             val a = app(t.pkg)!!
-            Card("t-${t.key}", Kind.TITLE, t.pkg, if (t.isNew) "New" else "Trending", t.title, "", hues["t-${t.key}"] ?: a.hue, hideId = t.key, link = t.link)
+            Card("t-${t.key}", Kind.TITLE, t.pkg, if (t.isNew) "New" else "Trending", t.title, "", hues["t-${t.key}"] ?: a.hue, hideId = t.key, link = t.link,
+                reasonId = if (t.isNew) "new" else "trending", subject = if (t.isNew) "New releases" else "Trending titles")
         }
         if (bookmarks.isEmpty()) return mine + suggestions
         val featured = if (savedFirst) null else suggestions.firstOrNull()
@@ -954,6 +968,7 @@ class HomeState {
 }
 
 private class Library {
+    var less by mutableStateOf<Map<String, String>>(emptyMap())
     var saved by mutableStateOf<Map<String, SavedTitle>>(emptyMap())
     var hidden by mutableStateOf<Set<String>>(emptySet())
     var rated by mutableStateOf<Set<String>>(emptySet())
@@ -972,8 +987,16 @@ private class Layout(ctx: Context) {
             it.saved = saved
             it.hidden = cards
             it.rated = Taste.said(ctx)
+            it.less = less
         }
     }
+
+    var less: Map<String, String>
+        get() = runCatching {
+            val json = org.json.JSONObject(p.getString("less", "{}")!!)
+            json.keys().asSequence().associateWith { json.getString(it) }
+        }.getOrDefault(emptyMap())
+        set(v) { p.edit { putString("less", org.json.JSONObject(v).toString()) } }
 
     fun name(id: String) = p.getString("hidden.$id", null)
     fun name(id: String, title: String?) = p.edit { putString("hidden.$id", title) }

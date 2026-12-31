@@ -213,7 +213,7 @@ class PicksTest {
                 {"job": "Screenplay", "name": "Michael Green"}, {"job": "Writer", "name": "Third Writer"}, {"job": "Editor", "name": "Joe Walker"}]},
              "keywords": {"keywords": [{"name": "dystopia"}, {"name": "android"}]},
              "recommendations": {"results": [{"id": 78, "media_type": "movie"}, {"id": 1399, "media_type": "tv"}]},
-             "watch/providers": {"results": {"US": {"flatrate": [{"provider_id": 1899}, {"provider_id": 119}, {"provider_id": 9}, {"provider_id": 337}]}}}}
+             "watch/providers": {"results": {"US": {"flatrate": [{"provider_id": 1899}, {"provider_id": 119}, {"provider_id": 9}, {"provider_id": 337}, {"provider_id": 99999}]}}}}
         """.trimIndent())
         val i = Facts.parse("title:m335984", j, true, "US")
         assertEquals("Blade Runner 2049", i.title)
@@ -227,7 +227,7 @@ class PicksTest {
         assertEquals(listOf("dystopia", "android"), by["kw"])
         assertEquals(listOf("Science Fiction"), by["genre"])
         assertEquals(listOf("title:m78", "title:t1399"), i.recs)
-        assertEquals(listOf("com.hbo.hbonow", "com.amazon.firebat"), i.pkgs)
+        assertEquals(listOf("com.hbo.hbonow", "com.amazon.firebat", "com.disney.disneyplus"), i.pkgs)
         assertEquals(422837, i.collection)
         assertFalse(i.tags.any { it.name == "Joe Walker" })
     }

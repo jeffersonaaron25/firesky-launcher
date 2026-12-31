@@ -148,6 +148,7 @@ class MainActivity : ComponentActivity(), Actions {
         registerReceiver(inputTrial, android.content.IntentFilter("com.firesky.launcher.HDMI"), android.Manifest.permission.DUMP, null)
         registerReceiver(briefTrial, android.content.IntentFilter("com.firesky.launcher.BRIEF"), android.Manifest.permission.DUMP, null)
         s.relearn = ::relearnSoon
+        s.warmPicks = { loadTitles() }
         // Usually made already, so the dock is there in the very first frame.
         Apps.ready()?.let { s.apps = it }
         s.drawn = { drawn = true; HomeKey.mark("backdrop drawn"); if (fresh && settled && entered) land() }
@@ -577,14 +578,14 @@ class MainActivity : ComponentActivity(), Actions {
         titlesJob = lifecycleScope.launch(Dispatchers.IO) {
             val ctx = this@MainActivity
             var items = Tmdb.cached(ctx)
-            if (items.isEmpty() || Tmdb.stale(ctx)) items = Tmdb.refresh(ctx) ?: items
+            if (items.isEmpty() || Tmdb.stale(ctx)) items = Tmdb.refresh(ctx, s.shownApps.mapTo(HashSet()) { it.pkg }) ?: items
             // Art for the picks likely to be shown, the weather's included, then for the New and Trending after them.
             suspend fun art(pool: Picks.Pool?): List<Tmdb.Item> {
                 val chosen = pool?.let { p ->
-                    Picks.row(p, s.sky(), HomeState.MAX_CARDS + 2, s.skipCards(), { s.app(it.pkg) != null }, s.week()).map { it.cand } +
+                    Picks.row(p, s.sky(), HomeState.MAX_CARDS + 2, s.skipCards(), { it.pkg !in s.hiddenApps && s.app(it.pkg) != null }, s.week(), s.less.keys).map { it.cand } +
                         listOf("storm", "snow", "night").mapNotNull { sky -> p.cands.firstOrNull { sky in it.skies && s.app(it.pkg) != null } }
                 }.orEmpty().distinctBy { it.key }.map { it.item() }
-                val mine = items.filter { s.app(it.pkg) != null }
+                val mine = items.filter { s.allowFeed(it) && it.pkg !in s.hiddenApps && s.app(it.pkg) != null }
                 val picks = chosen + Tmdb.pick(mine, s.useMinutes, s.skipCards(), HomeState.MAX_CARDS + 2)
                 for (t in picks) {
                     val key = "t-${t.key}"

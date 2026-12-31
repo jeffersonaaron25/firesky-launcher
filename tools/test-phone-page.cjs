@@ -33,7 +33,8 @@ async function test(browser) {
     if (req.value === 'asleep') return {asleep:true};
     if (req.value === 'offline') throw Error('unreachable');
     if (req.op === 'search') return {items:req.value ? [fixture] : [], youtube:true};
-    if (req.op === 'picks') return {items:[{...fixture, reason:'For the rain'}]};
+    if (req.op === 'reasons') return {items:[{title:'For the rain', ref:'rain'}]};
+    if (req.op === 'picks') return {reduced:calls.some(c => c.op === 'less') ? 1 : 0, items:[{...fixture, reason:'For the rain'}]};
     if (req.op === 'rated') return {items:[{...fixture, liked:true}]};
     if (req.op === 'saved' || req.op === 'hidden') return {items:[fixture]};
     if (req.op === 'apps') return {items:[{title:'Netflix', ref:'n'}]};
@@ -82,6 +83,12 @@ async function test(browser) {
   await page.locator('article .reason', {hasText:'Saved'}).waitFor();
   await page.getByRole('button',{name:'For you'}).click();
   await page.getByText('For the rain').waitFor();
+  await page.getByRole('button',{name:/Less of this/}).click();
+  await page.getByRole('button',{name:/Showing less of/}).click();
+  await page.getByRole('button',{name:/Undo/}).click();
+  assert(calls.some(c => c.op === 'less' && c.value === 'r'));
+  assert(calls.some(c => c.op === 'restore' && c.value === 'rain'));
+  await page.getByRole('button',{name:'Back to For you'}).click();
   await page.getByRole('button',{name:/More actions/}).click();
   await page.getByRole('button',{name:/Seen it/}).click();
   await page.getByRole('button',{name:/Liked it/}).click();

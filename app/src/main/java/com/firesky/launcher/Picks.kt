@@ -216,9 +216,10 @@ object Picks {
 
     // ---------- The row ----------
 
-    fun row(pool: Pool, sky: String?, room: Int, hidden: Set<String>, ok: (Cand) -> Boolean, week: Int) =
+    fun row(pool: Pool, sky: String?, room: Int, hidden: Set<String>, ok: (Cand) -> Boolean, week: Int,
+            less: Set<String> = emptySet()) =
         Ranking.row(pool.ranked, (pool.daySky ?: sky)?.takeUnless { it == "none" }, room, hidden, ok,
-            pool.dayWeek.takeIf { it != 0 } ?: week)
+            pool.dayWeek.takeIf { it != 0 } ?: week, less)
 
     /** Compare on the same candidates. Only the explicit adb trial may print title names. */
     internal fun comparison(history: List<Watched>, pool: Pool, sky: String?, week: Int): List<String> {
@@ -315,7 +316,10 @@ object Picks {
         }
         val profile = profile(watched.filter { (it.hidden || it.info.key !in hidden) &&
             (it.verdict != Taste.Verdict.WATCHING || it.info.key !in saved) } + bookmarks, now)
-        if (profile.isEmpty()) { Log.i(TAG, "nothing learned yet from ${seen.size} titles"); return Pool(profile, emptyList(), now) }
+        if (profile.isEmpty()) {
+            if (pretend != null) Log.i(TAG, "PICKS 1.16 — | current — (no matching facts)")
+            return Pool(profile, emptyList(), now)
+        }
         val seenKeys = seen.mapNotNullTo(HashSet()) { it.key } + hidden
         val seenNames = watched.mapTo(HashSet()) { Facts.norm(it.info.title) } + seen.map { Facts.norm(it.title) }
 
@@ -330,7 +334,7 @@ object Picks {
             val seenHere = all.filter { it.key in seenKeys }
             nextPart(all, seenKeys)?.let { i -> parts[all[i].key] = Triple(seenHere.size, all.size, (i + 1) to seenHere.first().title) }
         }
-        val providers = have.mapNotNull(Tmdb::providerOf)
+        val providers = have.flatMap(Tmdb::providersOf)
         val tags = (watched + bookmarks).flatMap { it.info.tags }.filter { it.tmdbId > 0 }
             .distinctBy { it.id }.filter { (profile[it.id]?.w ?: 0f) > 0f }
             .sortedByDescending { profile.getValue(it.id).w }
@@ -375,7 +379,8 @@ object Picks {
         val likely = row(pool0, null, 16, hidden, { true }, 0).map { it.cand } + cands.filter { it.skies.isNotEmpty() }.take(6)
         val links = runCatching { Tmdb.linksFor(likely.filter { it.link == null }.distinctBy { it.key }.map { it.item() }) }.getOrDefault(emptyMap())
         val pool = if (links.isEmpty()) pool0 else Pool(profile, cands.map { c -> links[c.key]?.let { l -> Cand(c.key, c.title, c.pkg, c.backdrop, l, c.tags, c.vote, c.votes, c.feed, c.partSeen, c.partOf, c.part, c.firstSeen, c.skies, c.recFrom) } ?: c }, now, sky ?: "none", week)
-        if (pretend != null) comparison(watched, pool, sky, week).forEach { Log.i(TAG, it) }
+        if (pretend != null) comparison(watched, pool, sky, week)
+            .ifEmpty { listOf("PICKS 1.16 — | current — (no eligible titles)") }.forEach { Log.i(TAG, it) }
         return pool
     }
 

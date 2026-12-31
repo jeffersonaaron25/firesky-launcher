@@ -19,6 +19,8 @@ internal class PhoneLibrary(
     // Some of Home's longer reasons name films the household watched. Keep the
     // connection (director, actor, genre, weather…) without sending those names.
     private fun reason(c: Card): String = when {
+        c.reasonId == "wild" -> "Wild card"
+        c.reasonId.startsWith("sky:") -> c.label
         c.why.startsWith("You've seen") -> "Next in the series"
         c.why.startsWith("Often watched after") -> "Similar to your favourites"
         c.why.isNotEmpty() -> c.why.substringBefore(", ")
@@ -44,21 +46,31 @@ internal class PhoneLibrary(
             if (c.kind != Kind.TITLE || c.saved || c.pkg !in apps) return@mapNotNull null
             val info = s.details[key]
             item(PhoneTitle(key, c.title, c.pkg, c.link, backdrop = s.backdrop(c),
-                minutes = info?.minutes ?: 0, reason = reason(c)), apps)
+                minutes = info?.minutes ?: 0, reason = reason(c), reasonId = c.reasonId, subject = c.subject), apps)
         }
         return JSONObject().put("items", JSONArray(items))
+            .put("reduced", s.less.size)
             .put("invite", s.pool?.profile.isNullOrEmpty() && s.saidCards.isEmpty())
     }
 
     suspend fun list(op: String, page: Int, s: HomeState, live: Boolean, apps: Map<String, AppEntry>): JSONObject {
         if (op == "picks") return suggestions(s, live, apps)
         val ratings = if (op == "rated") Taste.ratings(ctx).associateBy { it.key } else emptyMap()
+        val size = 12
+        if (op == "reasons") {
+            val reasons = s.less.entries.sortedBy { it.value }
+            val current = page.coerceIn(0, reasons.lastIndex.coerceAtLeast(0) / size)
+            val items = reasons.drop(current * size).take(size).map { (id, label) ->
+                item(PhoneTitle("", label, null, reasonId = id, subject = label), emptyMap())
+            }
+            return JSONObject().put("items", JSONArray(items)).put("page", current)
+                .put("more", reasons.size > (current + 1) * size)
+        }
         val keys = when (op) {
             "saved" -> s.saved.keys
             "hidden" -> s.hiddenCards.sorted()
             else -> ratings.keys
         }.filter(titleId::matches)
-        val size = 12
         val current = page.coerceIn(0, keys.lastIndex.coerceAtLeast(0) / size)
         val entries = keys.drop(current * size).take(size).map { key ->
             when (op) {
@@ -76,6 +88,10 @@ internal class PhoneLibrary(
     }
 
     fun change(op: String, title: PhoneTitle?, s: HomeState): JSONObject {
+        if (title != null && title.reasonId.isNotEmpty() && (op == "less" || op == "restore")) {
+            s.fromPhone { s.setReason(title.reasonId, title.subject, op == "less") }
+            return JSONObject().put("ok", true)
+        }
         if (title == null || !titleId.matches(title.key)) return JSONObject().put("error", "Refresh this list and try again.")
         val key = title.key
         if (op !in CHANGES) return JSONObject().put("error", "Unknown action")

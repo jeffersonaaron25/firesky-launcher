@@ -74,19 +74,22 @@ const results = $('results');
 const query = $('query');
 let section = 'search';
 let list = 'saved';
+let reviewing = false;
 let page = 0;
 let shown = '';
-const current = () => section === 'library' ? list : section;
+const current = () => reviewing ? 'reasons' : section === 'library' ? list : section;
 const empty = {
   search: 'No matches. Try another title.', apps: 'No apps to show.',
   picks: 'No suggestions right now. Try a search.',
   saved: 'Save a film or show from Search or For you to find it here.',
   rated: 'Choose Seen it on a title to rate it.',
+  reasons: 'You have no reduced suggestions. Those reasons can appear again.',
   hidden: 'You haven’t marked any titles Not interested.'
 };
 const confirmation = {
   save: 'Saved for later', remove: 'Removed from saved',
   like: 'Liked it', dislike: 'Didn’t like it', unrate: 'Rating removed',
+  less: 'We’ll suggest less of this', restore: 'This reason can appear again',
   hide: 'Hidden from suggestions', undo: 'Can be suggested again'
 };
 let request, debounce, feedback;
@@ -147,6 +150,11 @@ function titleRow(item) {
     const reason = text('p', item.reason);
     reason.className = 'reason';
     info.append(reason);
+    if (mode === 'picks') {
+      const less = button('Less of this', () => send('less', item.ref, row, item), item.reason);
+      less.className = 'less';
+      info.append(less);
+    }
   }
   info.append(text('h2', item.title), text('p', [item.year, item.kind, service].filter(Boolean).join(' · ')));
   if (item.mark) {
@@ -192,6 +200,14 @@ function titleRow(item) {
   return row;
 }
 
+function reasonRow(item) {
+  const row = document.createElement('article');
+  const label = text('div', item.title);
+  row.className = 'preference';
+  row.append(label, button('Undo', () => send('restore', item.ref, row, item), item.title));
+  return row;
+}
+
 function appTile(item) {
   const tile = button(item.title, () => send('app', item.ref));
   if (item.input) tile.append(text('small', 'HDMI ' + item.input));
@@ -230,7 +246,15 @@ async function load(wait = false) {
     $('welcome').hidden = !welcome;
     const invitation = data.invite ? 'Search for a few favourites, then choose Seen it and Liked it to help shape your suggestions.' : '';
     $('message').textContent = data.error || invitation || (welcome || items.length ? '' : empty[op]);
-    results.append(...items.map(op === 'apps' ? appTile : titleRow));
+    if ((op === 'picks' && data.reduced) || op === 'reasons') {
+      results.append(button(reviewing ? 'Back to For you' : 'Showing less of (' + data.reduced + ')', () => {
+        reviewing = !reviewing;
+        page = 0;
+        window.scrollTo(0, 0);
+        load();
+      }));
+    }
+    results.append(...items.map(op === 'apps' ? appTile : op === 'reasons' ? reasonRow : titleRow));
     if (data.page || data.more) {
       const controls = document.createElement('div');
       controls.className = 'pages';
@@ -251,6 +275,7 @@ for (const tab of document.querySelectorAll('nav button')) {
   tab.onclick = () => {
     document.querySelector('nav [aria-current]').removeAttribute('aria-current');
     tab.setAttribute('aria-current', 'page');
+    reviewing = false;
     section = tab.dataset.page;
     page = 0;
     forgetAddress();

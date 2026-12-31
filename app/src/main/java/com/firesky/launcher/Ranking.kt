@@ -13,6 +13,7 @@ internal object Ranking {
         val people = c.tags.filter { it.id.startsWith("p:") }.map { it.id }
         val themes = threads.filter { it.tag.role == "kw" && it.w > 0 }.take(2).map { it.tag.id }
         val reason = Picks.reason(threads)
+        val recommended = 1.2f * minOf(3, c.recFrom.size) > (reason?.w ?: 0f)
         // Only offer alternatives that actually contributed to the score.
         val reasons = threads.filter { it.w > 0 && it.tag.role != "genre" }
             .groupBy { it.tag.id.first() }.flatMap { (family, group) ->
@@ -66,12 +67,12 @@ internal object Ranking {
             good.size >= 2 || (good.isNotEmpty() && c.recFrom.isNotEmpty())
     }
 
-    private fun reason(m: Match, used: Set<String>, last: String?): Pick {
+    private fun reason(m: Match, used: Set<String>, last: String?, less: Set<String>): Pick {
         val top = requireNotNull(m.reason)
-        val t = m.reasons.firstOrNull { it.tag.id !in used && it.w >= top.w * .35f }
-            ?: m.reasons.firstOrNull { it.tag.id != last && it.w >= top.w * .35f }
+        val t = m.reasons.firstOrNull { it.tag.id !in used && it.tag.id !in less && it.w >= top.w * .35f }
+            ?: m.reasons.firstOrNull { it.tag.id != last && it.tag.id !in less && it.w >= top.w * .35f }
             ?: top
-        if (1.2f * minOf(3, m.c.recFrom.size) > top.w) {
+        if (m.recommended) {
             return Pick(m.c, "Because you liked", "Often watched after " + Picks.names(m.c.recFrom.take(2)),
                 "recommendations", "Similar titles")
         }
@@ -92,7 +93,7 @@ internal object Ranking {
         return penalty
     }
 
-    fun row(all: List<Match>, sky: String?, room: Int, hidden: Set<String>, ok: (Cand) -> Boolean, week: Int): List<Pick> {
+    fun row(all: List<Match>, sky: String?, room: Int, hidden: Set<String>, ok: (Cand) -> Boolean, week: Int, less: Set<String>): List<Pick> {
         if (all.isEmpty() || room <= 0) return emptyList()
         val shown = all.filter { it.c.key !in hidden && ok(it.c) }
         val out = ArrayList<Pick>()
@@ -102,15 +103,19 @@ internal object Ranking {
         fun add(m: Match, pick: Pick) {
             if (out.size < room && used.add(m.c.key)) { out += pick; previous = m; explained += pick.reasonId }
         }
-        shown.filter { it.c.partSeen > 0 }.sortedBy { it.c.part }.forEach {
+        if ("series" !in less) shown.filter { it.c.partSeen > 0 }.sortedBy { it.c.part }.forEach {
             add(it, Pick(it.c, "Unfinished business", Picks.partWhy(it.c), "series", "Next in a series"))
         }
-        val weather = if (sky == null) null else shown.firstOrNull {
+        val weather = if (sky == null || "sky:$sky" in less) null else shown.firstOrNull {
             (if (sky == "rain") "storm" else sky) in it.c.skies && it.score > -.5f && it.c.key !in used
         }
-        val ranked = shown.filter { it.eligible }
+        // Remove this reason for offering a title, never the title itself. It can
+        // still qualify for the weather, a series, or the daily feed.
+        val ranked = shown.filter { m ->
+            m.eligible && (if (m.recommended) "recommendations" else m.reason?.tag?.id) !in less
+        }
         val floor = ranked.take(6).lastOrNull()?.score
-        val wild = if (floor == null) null else shown.filter { x ->
+        val wild = if (floor == null || "wild" in less) null else shown.filter { x ->
             x !== weather && x.c.key !in used && x.c.vote >= 7.3 && x.c.votes >= 500 &&
                 x.score < floor * .6f && x.reason?.tag?.id?.startsWith("p:") == true &&
                 x.reason.w >= .8f
@@ -130,11 +135,11 @@ internal object Ranking {
                 val adjusted = if (last == null) m.score else m.score * (1f - overlap(last, m))
                 if (adjusted > value) { best = m; value = adjusted }
             }
-            best?.let { add(it, reason(it, explained, out.lastOrNull()?.reasonId)) }
+            best?.let { add(it, reason(it, explained, out.lastOrNull()?.reasonId, less)) }
         }
         next()
         if (weather != null && sky != null) {
-            val extra = weather.reason?.takeIf { it.tag.role != "genre" }?.let { ". " + Picks.say(it) }.orEmpty()
+            val extra = weather.reason?.takeIf { it.tag.role != "genre" && it.tag.id !in less }?.let { ". " + Picks.say(it) }.orEmpty()
             val tag = Picks.SKY_TAG.getValue(sky)
             add(weather, Pick(weather.c, tag, Picks.SKY_WHY.getValue(sky) + extra, "sky:$sky", tag))
         }

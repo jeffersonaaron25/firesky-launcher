@@ -309,8 +309,9 @@ private fun PhonePanel() {
                 hub == null -> "The FireSky Home button service needs to be running."
                 hub.connected != null -> "On your phone, keep FireSky on your home screen to come back."
                 qr == null -> "Connect the TV to your home network and try again."
-                else -> "On your home Wi-Fi, scan the code with your camera.\nOnly pair phones you trust."
-            }, 22f, 400, .8f, lines = 2)
+                else -> "Scan the code with your camera. Only pair phones you trust.\n" +
+                    "Your phone must be on the same home network as this TV. Mobile data and guest Wi-Fi won't work."
+            }, 21f, 400, .8f, lines = 3)
             Spacer(Modifier.height(z.d(24)))
             val start = (index - 3).coerceIn(0, (names.size - 5).coerceAtLeast(0))
             for (i in start..minOf(names.size, start + 5)) {
