@@ -206,6 +206,7 @@ class HomeKey : AccessibilityService() {
         Taste.init(this)
         me = this
         Prefs.init(this)
+        Phones.start(this, PhoneActions(this)::handle)
         glance = Glance(this)
         Playing.changed = { playing(it) }
         main.removeCallbacks(ticker)
@@ -227,7 +228,13 @@ class HomeKey : AccessibilityService() {
         }
     }
 
+    override fun onDestroy() {
+        if (me === this) Phones.stop()
+        super.onDestroy()
+    }
+
     override fun onUnbind(intent: Intent?): Boolean {
+        Phones.stop()
         me = null
         runCatching { unregisterReceiver(pretend) }
         log?.stop()
@@ -308,19 +315,36 @@ class HomeKey : AccessibilityService() {
     private fun toFront(t: ActivityManager.AppTask?) = t != null && runCatching { t.moveToFront() }
         .onFailure { note("moveToFront failed: $it") }.isSuccess
 
+    /** Whether this Home press or wake has had its move of the task that's already there. */
+    private var movedTask = false
+
+    private fun move(attempt: Int): Boolean {
+        movedTask = toFront(task) || toFront(findTask().also { task = it })
+        if (movedTask) note("attempt $attempt requested task to front ${since()}")
+        return movedTask
+    }
+
+    /** Home pressed on the home screen itself: once Amazon's home has covered it, it's moved back. */
+    private val covered = object : Runnable {
+        override fun run() {
+            if (!arrival.active || movedTask) return
+            if (front) main.postDelayed(this, 30) else move(1)
+        }
+    }
+
     /** Prefer the existing task. If a successful call never results in a lifecycle callback,
      * retry with an explicit start instead of repeating a stale task move. */
     private fun bringBack(attempt: Int) {
-        if (attempt == 1 && SystemClock.uptimeMillis() - hurried < 1000) {
+        if (attempt == 1) {
+            movedTask = SystemClock.uptimeMillis() - hurried < 1000
             hurried = 0
-            note("task already brought forward ${since()}")
-            return
+            if (movedTask) return note("task already brought forward ${since()}")
         }
-        if (attempt == 1 && !front && (toFront(task) || toFront(findTask().also { task = it }))) {
-            note("attempt $attempt requested task to front ${since()}")
-            return
+        when (wayBack(attempt, front, movedTask)) {
+            WayBack.WAIT -> { main.removeCallbacks(covered); main.post(covered); return }
+            WayBack.MOVE -> if (move(attempt)) return else note("no task could be brought forward")
+            WayBack.START -> {}
         }
-        if (attempt == 1 && !front) note("no task could be brought forward")
         note("attempt $attempt requesting start ${since()}")
         requestStart(this, attempt)
     }

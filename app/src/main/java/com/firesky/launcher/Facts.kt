@@ -101,7 +101,7 @@ object Facts {
                 val tv = o.optString("media_type").ifEmpty { if (series == true) "tv" else "movie" } == "tv"
                 Details.key(!tv, o.getInt("id"))
             }
-        }.onFailure { Log.w(TAG, "couldn't look up $name: ${it.message}") }.getOrElse { return null }
+        }.onFailure { Log.w(TAG, "Title lookup failed: ${it.javaClass.simpleName}") }.getOrElse { return null }
         synchronized(this) {
             val all = matches(ctx)
             all.put(memo, JSONObject().put("k", found ?: "").put("at", System.currentTimeMillis()))
@@ -158,7 +158,7 @@ object Facts {
             "append_to_response" to "credits,keywords,recommendations,watch/providers",
         )
         parse(key, j, movie, Prefs.region).also { keep(ctx, it) }
-    }.onFailure { Log.w(TAG, "couldn't get $key: ${it.message}") }.getOrNull()
+    }.onFailure { Log.w(TAG, "Title lookup failed: ${it.javaClass.simpleName}") }.getOrNull()
 
     internal fun parse(key: String, j: JSONObject, movie: Boolean, region: String): Info {
         val tags = ArrayList<Tag>()
@@ -229,7 +229,7 @@ object Facts {
     private fun <T> memo(ctx: Context, name: String, read: (JSONObject) -> T, ask: () -> JSONObject?): T? {
         val all = synchronized(this) { runCatching { JSONObject(extraFile(ctx).readText()) }.getOrDefault(JSONObject()) }
         all.optJSONObject(name)?.takeIf { System.currentTimeMillis() - it.optLong("at") < MAX_AGE_MS / 2 }?.let { return read(it) }
-        val got = runCatching { ask() }.onFailure { Log.w(TAG, "couldn't get $name: ${it.message}") }.getOrNull()
+        val got = runCatching { ask() }.onFailure { Log.w(TAG, "Title lookup failed: ${it.javaClass.simpleName}") }.getOrNull()
             ?: return all.optJSONObject(name)?.let(read)
         got.put("at", System.currentTimeMillis())
         synchronized(this) {

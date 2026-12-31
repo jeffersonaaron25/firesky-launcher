@@ -9,6 +9,13 @@ put on a TV between releases (1.2.1, 1.2.2), which the next release always repla
 Before tagging a release, rename **Unreleased** to its version and date, like `## 1.2.0 - 2026-11-20`.
 The release workflow publishes that section as the release notes, and stops if it has none.
 
+## 1.16.0 - 2026-12-31
+
+- Scan once to connect your phone to FireSky
+- Search for a title or open an app from your phone
+- Save, rate or bring back suggestions on your phone
+- Home stays on FireSky when you press it there
+
 ## 1.15.0 - 2026-12-28
 
 - Titles in Finish by stay steady as you browse

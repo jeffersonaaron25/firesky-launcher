@@ -168,6 +168,7 @@ FireSky's settings are on the TV: hold **OK** on the **Settings** tile (or press
 | Streaming country | Where your subscriptions are, for New and Trending. Auto follows the TV |
 | PlayStation tile | Only when the TV sees a PlayStation, always in the dock on a given HDMI port, or off |
 | While you watch | The glance when you hold **≡** in another app, the pause clock and the notes. Can be just the glance, or off |
+| Phone | Off until you pair. Press OK for a one-use code and the list of paired phones. Select a phone and press OK to remove it |
 | New and Trending | Scan the QR code with your phone and paste a free TMDB key there. No typing on the remote |
 | Morning brief | On or off: the brief on the day's first wake and the first after sunset |
 | Home button | Whether Home opens FireSky, and how to set it up if not |
@@ -175,6 +176,18 @@ FireSky's settings are on the TV: hold **OK** on the **Settings** tile (or press
 | Version | Installs a downloaded update, or looks for one |
 
 To arrange the dock, hold **OK** on a tile to move or hide it.
+
+### Connect your phone
+
+On your home Wi-Fi, open **FireSky settings → Phone** on the TV. Scan the code with your camera while it is on screen. When the TV confirms the connection, choose **Keep FireSky on your home screen** on the phone to come back with one tap. A bookmark works too, but Safari forgets the connection after a week without a visit. Choose **Show a new code** for another phone. Closing the panel invalidates an unused code. Remove lost phones on the TV. If your TV gets a different network address, remove the old entry and scan again.
+
+Type a film or show on your phone. The TV looks up matches and small posters through TMDB, checks services in your region and looks for direct links through Wikidata. **Open on TV** goes to a title when the service supports it. **Open Netflix**, for example, opens the app. Availability is an estimate from JustWatch via TMDB and may need a subscription. Titles you can only rent or buy say so. If YouTube is installed, you can send it the search too. The phone can't type into fields inside other apps.
+
+**Apps** works without a TMDB key. It lists dock apps first, then the rest of All apps and your HDMI sources. Apps hidden from All apps stay hidden.
+
+**For you** shows current Home suggestions and why they fit. On a title there or in Search, choose **•••** for **Save for later**, **Seen it** or **Not interested**. If you’re just getting started, search for a few favourites and mark them as liked.
+
+**Library** lets you open or remove **Saved** titles, undo **Not interested**, and change or remove your own ratings in **Rated**. Removing a rating lets FireSky use what it observed on the TV again. An unavailable title can still be saved on the phone. Only titles with an available app can open on TV. Older hidden titles may show a film or show number until TMDB can supply a name.
 
 ### Getting a TMDB API key
 
@@ -246,9 +259,11 @@ Set `tv=` and, if Android Studio hasn't added it, `sdk.dir=` in `local.propertie
 
 `local.properties` can also hold defaults for your own builds: a TMDB key, dock and hidden apps, units and so on (see `local.properties.example`). Builds of your own don't update themselves; releases are built and signed by the release workflow when a version tag is pushed. Releases go up the middle number (`v1.2.0`, `v1.3.0`); the last number is for test builds between releases, built with `-Pfiresky.version=1.2.1` and so on. A release needs its points in [`CHANGELOG.md`](CHANGELOG.md): the TV shows the first three on the update card.
 
+The phone protocol tests in `./gradlew testDebugUnitTest` use Node.js 18 or newer for the bundled JavaScript. With Playwright and Chromium installed, `node tools/test-phone-page.cjs` checks the mobile page with simulated replies. To also exercise two tabs against the local Android test server, run `FIRESKY_BROWSER_TEST=1 ./gradlew testDebugUnitTest --tests "*PhoneLinkTest"` with `CHROMIUM` set to the browser executable. These tests use no TV.
+
 ## Privacy
 
-FireSky has no account, no analytics and no server. Everything it learns about your viewing stays on the TV. The TV contacts these services directly:
+FireSky has no account, analytics or cloud server. Your viewing history stays on the TV. The TV contacts these services directly:
 
 | Service | Used for |
 |---|---|
@@ -259,7 +274,13 @@ FireSky has no account, no analytics and no server. Everything it learns about y
 | [CelesTrak](https://celestrak.org) | The space station's orbit |
 | [GitHub](https://github.com/jeffersonaaron25/firesky-launcher/releases) | New releases of FireSky |
 
-When you add a TMDB key from your phone, the TV serves the page itself, on your home network only, and only while the QR code is on screen.
+**Phone is optional.** The Home button service listens on the TV’s private Wi-Fi or Ethernet address on port 48116 only while the code is showing or at least one phone is paired. It works while other apps are open. Do not forward this port. Each code contains a fresh 256-bit secret in the address fragment. The browser removes it from the address bar, except while you're adding the page to your home screen, because the icon needs it. It remembers the secret locally and uses AES-256-GCM for requests and replies. The TV remembers which requests it has accepted across restarts. Remove the last phone and close the panel to turn the listener off. The page contacts only the TV. Your TV sends title queries to TMDB and passes the query to YouTube only when you choose that action. The TMDB key stays on the TV.
+
+Everyone with a paired browser can open visible apps and inputs, see recommendations, and view or change the household’s saves, hidden suggestions and explicit ratings. The page has no viewing history or logs. Explanations omit the names of previously watched titles. Removing a phone blocks its next request.
+
+**Use only a trusted home network.** The page itself loads over plain HTTP. Someone already on the network who can tamper with traffic could alter the page as it loads and gain access to the pairing key. The page uses a local copy of [noble-ciphers 2.5.0](app/src/main/assets/phone/noble.LICENSE).
+
+The **New and Trending** code is separate. When you add a TMDB key from your phone, the TV serves the page itself, on your home network only, and only while the QR code is on screen.
 
 The setup grants these permissions over ADB. What they read stays on the TV, except the names of titles, which are looked up on TMDB.
 

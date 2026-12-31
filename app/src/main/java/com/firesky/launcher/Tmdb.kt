@@ -80,10 +80,15 @@ object Tmdb {
         return out
     }
 
-    private fun get(url: String, agent: String = "FireSky/0.1"): String {
+    /** Said without the address, which has the TMDB key in it. */
+    private class Refused(code: Int) : java.io.IOException("HTTP $code")
+
+    private fun get(url: String, agent: String = "FireSky/0.1", quick: Boolean = false): String {
         val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 10_000; c.readTimeout = 15_000
+        c.connectTimeout = if (quick) 2000 else 10_000
+        c.readTimeout = if (quick) 2500 else 15_000
         c.setRequestProperty("User-Agent", agent)
+        if (c.responseCode >= 400) throw Refused(c.responseCode)
         return c.inputStream.use { it.bufferedReader().readText() }
     }
 
@@ -94,19 +99,29 @@ object Tmdb {
     fun providerOf(pkg: String): Int? = SERVICES.firstOrNull { it.pkg == pkg }?.provider
 
     /** Direct links into each title's app, from Wikidata, where it knows the app's own ID. */
-    fun linksFor(items: List<Item>): Map<String, String> {
-        val out = HashMap<String, String>()
-        for ((pkg, l) in items.groupBy { it.pkg }) {
-            val s = SERVICES.firstOrNull { it.pkg == pkg } ?: continue
-            runCatching { out += links(s, l.take(50)) }.onFailure { Log.w(TAG, "no links for $pkg: ${it.message}") }
+    fun linksFor(items: List<Item>, quick: Boolean = false): Map<String, String> {
+        val ask = items.filter { i -> SERVICES.any { it.pkg == i.pkg } }.distinctBy { it.key }
+        val known = if (quick) ask.mapNotNull { i -> memo[i.pkg + i.key]?.let { i.key to it } }.toMap() else emptyMap()
+        val out = HashMap(known)
+        for (l in ask.filter { it.key !in known }.chunked(50)) {
+            runCatching { links(l, quick) }.onSuccess { found ->
+                out += found
+                l.forEach { memo.put(it.pkg + it.key, found[it.key].orEmpty()) }
+            }.onFailure { Log.w(TAG, "no links: ${(it as? Refused)?.message ?: it.javaClass.simpleName}") }
         }
-        return out
+        return out.filterValues { it.isNotEmpty() }
     }
 
-    internal fun api(path: String, vararg q: Pair<String, String>): JSONObject {
+    /**
+     * What Wikidata has said lately, "" for no link. It turns away an address that asks too often, and
+     * someone typing asks about the same titles over and over; Home needs its own links from it too.
+     */
+    private val memo = android.util.LruCache<String, String>(500)
+
+    internal fun api(path: String, vararg q: Pair<String, String>, quick: Boolean = false): JSONObject {
         val query = (q.toList() + ("api_key" to Prefs.tmdbKey))
             .joinToString("&") { (k, v) -> "$k=${URLEncoder.encode(v, "UTF-8")}" }
-        return JSONObject(get("$API$path?$query"))
+        return JSONObject(get("$API$path?$query", quick = quick))
     }
 
     private fun list(s: Service, movie: Boolean, since: String?): List<Item> {
@@ -127,22 +142,23 @@ object Tmdb {
         return out
     }
 
-    /** Asks Wikidata which of these titles it knows the service's own ID for. */
-    private fun links(s: Service, items: List<Item>): Map<String, String> {
+    /** Asks Wikidata which of these titles it knows their service's own ID for: two requests, whatever the services. */
+    private fun links(items: List<Item>, quick: Boolean = false): Map<String, String> {
         if (items.isEmpty()) return emptyMap()
         val wiki = "https://www.wikidata.org/w/api.php?format=json&action="
         val search = items.joinToString("|") { "${if (it.movie) "P4947" else "P4983"}=${it.id}" }
-        val hits = JSONObject(get("${wiki}query&list=search&srlimit=50&srsearch=${URLEncoder.encode("haswbstatement:$search", "UTF-8")}"))
+        val hits = JSONObject(get("${wiki}query&list=search&srlimit=50&srsearch=${URLEncoder.encode("haswbstatement:$search", "UTF-8")}", quick = quick))
             .getJSONObject("query").getJSONArray("search")
         if (hits.length() == 0) return emptyMap()
         val ids = List(hits.length()) { hits.getJSONObject(it).getString("title") }.joinToString("|")
-        val ents = JSONObject(get("${wiki}wbgetentities&props=claims&ids=${URLEncoder.encode(ids, "UTF-8")}")).getJSONObject("entities")
+        val ents = JSONObject(get("${wiki}wbgetentities&props=claims&ids=${URLEncoder.encode(ids, "UTF-8")}", quick = quick)).getJSONObject("entities")
         val out = HashMap<String, String>()
         for (q in ents.keys()) {
             val c = ents.getJSONObject(q).optJSONObject("claims") ?: continue
             fun first(p: String) = c.optJSONArray(p)?.optJSONObject(0)?.optJSONObject("mainsnak")?.optJSONObject("datavalue")?.optString("value")
             val tv = first("P4983"); val movie = first("P4947")
             for (it in items) {
+                val s = SERVICES.firstOrNull { s -> s.pkg == it.pkg } ?: continue
                 val mine = if (it.movie) movie == it.id.toString() else tv == it.id.toString()
                 if (!mine) continue
                 first(if (it.movie) s.movieProp else s.tvProp)?.let { v -> out[it.key] = s.link(it.movie, v) }
@@ -190,9 +206,9 @@ object Tmdb {
             runCatching {
                 val found = list(s, false, since) + list(s, true, since) + list(s, false, null) + list(s, true, null)
                 val one = found.distinctBy { it.key }
-                val ids = runCatching { links(s, one) }.getOrDefault(emptyMap())
+                val ids = runCatching { links(one) }.getOrDefault(emptyMap())
                 one.mapTo(all) { Item(it.id, it.movie, it.title, it.isNew, it.pkg, it.backdrop, it.popularity, ids[it.key]) }
-            }.onFailure { Log.w(TAG, "couldn't load ${s.pkg}: ${it.message}") }
+            }.onFailure { Log.w(TAG, "couldn't load ${s.pkg}: ${it.javaClass.simpleName}") }
         }
         if (all.isEmpty()) return null
         cacheFile(ctx).writeText(toJson(all).toString())

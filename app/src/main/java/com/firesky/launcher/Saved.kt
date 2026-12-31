@@ -28,6 +28,7 @@ internal data class SavedTitle(
     companion object {
         fun encode(titles: Collection<SavedTitle>) = JSONArray().apply {
             for (t in titles) put(JSONObject().put("key", t.key).put("title", t.title).put("pkg", t.pkg)
+                .put("unassigned", t.pkg.isEmpty())
                 .put("page", t.link).put("art", t.backdrop).put("minutes", t.minutes).put("day", t.day))
         }.toString()
 
@@ -40,7 +41,7 @@ internal data class SavedTitle(
                     val key = o.optString("key")
                     val pkg = o.optString("pkg")
                     val title = o.optString("title")
-                    if (!key.startsWith("title:") || pkg.isBlank() || title.isBlank()) continue
+                    if (!key.startsWith("title:") || (pkg.isBlank() && !o.optBoolean("unassigned")) || title.isBlank()) continue
                     put(key, SavedTitle(key, title, pkg, o.optString("page").ifBlank { null },
                         o.optString("art").ifBlank { null }, o.optInt("minutes"), o.optLong("day")))
                 }

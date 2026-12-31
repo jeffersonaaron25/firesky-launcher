@@ -123,6 +123,13 @@ fun settingRows(s: HomeState, act: Actions): List<SettingRow> {
             Prefs.BRIEF, listOf("", "off"),
         ),
         SettingRow(
+            "Phone", when (val n = Phones.hub?.paired?.size ?: 0) { 0 -> "Off"; 1 -> "1 phone"; else -> "$n phones" },
+            "Scan a code to search, open apps and manage picks on this TV. Only pair phones you trust.", run = {
+                s.managingPhones = true
+                Phones.hub?.show()
+            },
+        ),
+        SettingRow(
             "New and Trending", if (Tmdb.on) "On" else "Off",
             "What's new on your apps, from TMDB. Add a free key from your phone.", run = { act.phone(true) },
         ),
@@ -141,6 +148,21 @@ fun settingRows(s: HomeState, act: Actions): List<SettingRow> {
 
 /** Keys while the settings are open: up and down pick a line, left, right and OK change it, Back closes. */
 fun settingsKey(s: HomeState, act: Actions, e: KeyEvent): Boolean {
+    if (s.managingPhones) {
+        val hub = Phones.hub
+        if (e.type == KeyEventType.KeyUp && (e.key == Key.Back || e.key == Key.Menu)) s.closePhones()
+        else if (hub != null) {
+            if (e.type == KeyEventType.KeyDown) when (e.key) {
+                Key.DirectionUp -> hub.index = (hub.index - 1).coerceAtLeast(0)
+                Key.DirectionDown -> hub.index = (hub.index + 1).coerceAtMost(hub.paired.size)
+            }
+            if (e.type == KeyEventType.KeyUp && isOk(e)) {
+                val phone = hub.paired.getOrNull(hub.index - 1)
+                if (phone != null) hub.remove(phone.id) else hub.show()
+            }
+        }
+        return true
+    }
     val rows = settingRows(s, act)
     val down = e.type == KeyEventType.KeyDown
     val up = e.type == KeyEventType.KeyUp
@@ -208,6 +230,7 @@ fun SettingsScreen(s: HomeState, act: Actions) {
             }
         }
     }
+    if (s.settings && s.managingPhones) PhonePanel()
     QrPage(
         s.phoneUrl != null, "New and Trending",
         if (s.phoneUrl.isNullOrEmpty()) listOf("FireSky couldn't open the page.", "Is the TV connected to your home network?")
@@ -265,5 +288,44 @@ private fun QrPage(shown: Boolean, title: String, lines: List<String>, url: Stri
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PhonePanel() {
+    val hub = Phones.hub
+    val z = LocalDz.current
+    val url = hub?.code
+    val qr = remember(url) { url?.let(Phone::qr) }
+    val names = hub?.paired.orEmpty()
+    val index = hub?.index ?: 0
+    Box(Modifier.fillMaxSize().background(Color(0xFF070910)).padding(z.d(84), z.d(58))) {
+        Column(Modifier.width(z.d(660))) {
+            T("FIRESKY   /   PHONE", 17f, 600, .7f, .14f)
+            Spacer(Modifier.height(z.d(16)))
+            T(hub?.connected?.let { "$it connected" } ?: "Connect a phone", 46f, 600)
+            Spacer(Modifier.height(z.d(14)))
+            T(when {
+                hub == null -> "The FireSky Home button service needs to be running."
+                hub.connected != null -> "On your phone, keep FireSky on your home screen to come back."
+                qr == null -> "Connect the TV to your home network and try again."
+                else -> "On your home Wi-Fi, scan the code with your camera.\nOnly pair phones you trust."
+            }, 22f, 400, .8f, lines = 2)
+            Spacer(Modifier.height(z.d(24)))
+            val start = (index - 3).coerceIn(0, (names.size - 5).coerceAtLeast(0))
+            for (i in start..minOf(names.size, start + 5)) {
+                val name = if (i == 0) "Show a new code" else "Remove " + names[i - 1].name + "   ·   " + i
+                val selected = i == index
+                Box(Modifier.fillMaxWidth().height(z.d(54)).background(if (selected) Color.White else Color.Transparent,
+                    RoundedCornerShape(z.d(12))).padding(horizontal = z.d(18)), contentAlignment = Alignment.CenterStart) {
+                    T(name, 21f, 500, color = if (selected) Color.Black else Color.White)
+                }
+            }
+        }
+        if (qr != null) Box(Modifier.align(Alignment.CenterEnd).size(z.d(354))
+            .background(Color.White, RoundedCornerShape(z.d(18))).padding(z.d(18))) {
+            Image(qr, "Scan to pair one phone", Modifier.fillMaxSize(), filterQuality = FilterQuality.None)
+        }
+        T("Back to close", 18f, 400, .65f, modifier = Modifier.align(Alignment.BottomStart))
     }
 }

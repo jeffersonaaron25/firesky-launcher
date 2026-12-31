@@ -1,6 +1,7 @@
 package com.firesky.launcher
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -16,6 +17,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.WeakHashMap
 import kotlin.math.roundToInt
 
 enum class Kind { APP, RESUME, KODI, USUAL, TITLE, PS5, HDMI, SETTINGS, ALL, WEATHER, SETUP, UPDATE }
@@ -164,6 +166,12 @@ class HomeState {
     var settingsIndex by mutableIntStateOf(0)
     /** Bumped when a setting changes, so whatever shows it is drawn again. */
     var settingsTick by mutableIntStateOf(0)
+    var managingPhones by mutableStateOf(false)
+    fun closePhones() {
+        if (managingPhones) Phones.hub?.hide()
+        managingPhones = false
+    }
+
     /** The phone page's address while its QR code is up ("" if it couldn't start). */
     var phoneUrl by mutableStateOf<String?>(null)
     /** The steps for the one-time setup from a computer. */
@@ -219,8 +227,10 @@ class HomeState {
     val rects = HashMap<String, Rect>()
 
     var titles by mutableStateOf<List<Tmdb.Item>>(emptyList())
-    internal var saved by mutableStateOf<Map<String, SavedTitle>>(emptyMap())
-        private set
+    // All loaded copies (including a service-only Home) share these three snapshots.
+    // Reads and edits run on the main thread, so a later full-set write cannot undo a phone edit.
+    private var library = Library()
+    internal val saved get() = library.saved
     /** What's been learned from watching, and the titles picks are made from. */
     var pool by mutableStateOf<Picks.Pool?>(null)
     /** A pretend sky for trying the weather's pick out over adb; "none" for no story. */
@@ -233,14 +243,18 @@ class HomeState {
     private var layout: Layout? = null
     var order by mutableStateOf<List<String>>(emptyList())
     var hidden by mutableStateOf<Set<String>>(emptySet())
-    var hiddenCards by mutableStateOf<Set<String>>(emptySet())
+    var hiddenCards: Set<String>
+        get() = library.hidden
+        set(value) { library.hidden = value }
     private var skipped by mutableStateOf(emptySet<String>())
     private var skippedOn by mutableLongStateOf(-1L)
     private var undoPick: String? = null
     val canUndo get() = undoPick != null && toast == UNDO && skippedOn == Passed.today()
     private val skippedToday get() = if (skipped.isNotEmpty() && skippedOn == Passed.today()) skipped else emptySet()
     /** Titles you've said you've seen elsewhere: never offered again. */
-    var saidCards by mutableStateOf<Set<String>>(emptySet())
+    var saidCards: Set<String>
+        get() = library.rated
+        set(value) { library.rated = value }
     /** Learns the picks again soon, after you've said what you think of one. */
     var relearn: () -> Unit = {}
     /** Apps you added to the dock from All apps, and apps you hid from All apps altogether. */
@@ -251,9 +265,9 @@ class HomeState {
     fun load(ctx: Context) {
         val l = Layout(ctx)
         layout = l
-        saved = l.saved
+        library = l.library(ctx)
         offerGuide = !l.guideHidden
-        order = l.order; hidden = l.hidden; hiddenCards = l.cards; added = l.added; hiddenApps = l.apps
+        order = l.order; hidden = l.hidden; added = l.added; hiddenApps = l.apps
         skippedOn = l.skippedOn
         skipped = if (skippedOn == Passed.today()) l.skipped else emptySet()
     }
@@ -315,6 +329,7 @@ class HomeState {
     fun listen() = goIdle()
 
     fun goIdle() {
+        closePhones()
         if (idle) return
         endUndo()
         if (finishBy == null) beforeIdle?.invoke()
@@ -344,22 +359,31 @@ class HomeState {
             return
         }
         val title = SavedTitle(id, c.title, pkg, c.link, backdrop(c), details[id]?.minutes ?: 0, Passed.today())
-        keepSaved(mapOf(id to title) + saved)
-        Passed.opened(id)
+        saveTitle(title)
     }
 
-    private fun unsave(id: String) {
+    internal fun saveTitle(title: SavedTitle) {
+        if (title.key in saved) return
+        keepSaved(mapOf(title.key to title) + saved)
+        Passed.opened(title.key)
+    }
+
+    internal fun unsave(id: String) {
         if (id in saved) keepSaved(saved - id)
     }
 
     private fun keepSaved(titles: Map<String, SavedTitle>) {
-        saved = titles
+        library.saved = titles
         layout?.saved = titles
     }
 
     /** Keep one featured suggestion. Right reveals saved titles before the rest of discovery.
      * Finish by instead gives saved films first refusal after Continue and new episodes. */
-    fun tonight(limit: Int = rowLimit, savedFirst: Boolean = false): List<Card> {
+    fun tonight(
+        limit: Int = rowLimit,
+        savedFirst: Boolean = false,
+        hasArt: (String) -> Boolean = { "t-$it" in thumbs },
+    ): List<Card> {
         settingsTick
         val out = mutableListOf<Card>()
         // Until Home opens FireSky, the first thing here says how.
@@ -449,13 +473,13 @@ class HomeState {
         val bookmarks = savedCards(unavailable, now)
         val gone = if (saved.isEmpty()) unavailable else unavailable + (saved.keys - bookmarks.keys)
         val skip = gone + Passed.resting()
-        val chosen = pool?.let { p -> Picks.row(p, sky(), room, skip, { app(it.pkg) != null && "t-${it.key}" in thumbs }, week()) }.orEmpty()
+        val chosen = pool?.let { p -> Picks.row(p, sky(), room, skip, { app(it.pkg) != null && hasArt(it.key) }, week()) }.orEmpty()
         val picked = chosen.map { p ->
             val a = app(p.cand.pkg)!!
             Card("t-${p.cand.key}", Kind.TITLE, p.cand.pkg, p.tag, p.cand.title, "", hues["t-${p.cand.key}"] ?: a.hue, hideId = p.cand.key, link = p.cand.link, why = p.why)
         }
         val taken = chosen.mapTo(HashSet()) { it.cand.key }
-        val usable = titles.filter { app(it.pkg) != null && "t-${it.key}" in thumbs && it.key !in taken }
+        val usable = titles.filter { app(it.pkg) != null && hasArt(it.key) && it.key !in taken }
         var feed = Tmdb.pick(usable, useMinutes, skip, room - picked.size)
         // Resting cards come back before the row goes short: stepping aside is for making way.
         if (picked.size + feed.size < room && skip.size > gone.size) {
@@ -602,12 +626,24 @@ class HomeState {
     /** Takes [c] out of the row and selects what moves into its place. The row is taken as it's drawn: services
      * take turns in it, so the card after this one may fold away behind More while another moves up. */
     private fun replacing(c: Card, remove: () -> Unit) {
-        fun shown() = if (browsing) tonight() else tonight().atHome()
-        val at = shown().indexOfFirst { it.key == c.key }
+        val at = drawn().indexOfFirst { it.key == c.key }
         remove()
+        takePlace(at)
+    }
+
+    /** A change made on a phone, which can take away the title that's selected here. */
+    internal fun fromPhone(change: () -> Unit) {
+        val at = if (onHome) drawn().indexOfFirst { it.key == focusAt } else -1
+        change()
+        if (at >= 0 && drawn().none { it.key == focusAt }) takePlace(at)
+    }
+
+    private fun drawn() = if (browsing) tonight() else tonight().atHome()
+
+    private fun takePlace(at: Int) {
         moved = true
         // Like Right into More, wait for the replacement's focus before replaying a fast OK.
-        val row = shown()
+        val row = drawn()
         val next = (row.getOrNull(at) ?: row.lastOrNull() ?: dock().firstOrNull())?.key
         if (next != null) reveal = Reveal(next)
     }
@@ -639,13 +675,26 @@ class HomeState {
         focus(next)
     }
 
+    internal fun hiddenName(id: String) = layout?.name(id)
+
+    internal fun setHidden(id: String, title: String, hide: Boolean) {
+        if (hide) unsave(id)
+        hiddenCards = if (hide) hiddenCards + id else hiddenCards - id
+        layout?.cards = hiddenCards
+        if (id.startsWith("title:")) layout?.name(id, title.takeIf { hide })
+    }
+
+    internal fun rate(key: String, title: String, pkg: String, liked: Boolean?) {
+        if (liked != null) unsave(key)
+        Taste.say(key, title, pkg, liked)
+        saidCards = if (liked != null) saidCards + key else saidCards - key
+    }
+
     private fun hideCard(c: Card) {
         val id = c.hideId ?: return
         val title = id.startsWith("title:")
         replacing(c) {
-            unsave(id)
-            hiddenCards = hiddenCards + id
-            layout?.cards = hiddenCards
+            setHidden(id, c.title, true)
             toast = if (title) "Not interested in ${c.title}" else "${c.title} hidden"
         }
         // A title counts against what it shares, so the picks are learned again.
@@ -666,9 +715,7 @@ class HomeState {
         detail = null
         finishBy = null
         fun say() {
-            unsave(key)
-            Taste.say(key, c.title, c.pkg.orEmpty(), liked)
-            saidCards = saidCards + key
+            rate(key, c.title, c.pkg.orEmpty(), liked)
             toast = if (liked) "Noted: you liked ${c.title}" else "Noted: ${c.title} wasn't for you"
         }
         if (!chooser) {
@@ -790,6 +837,7 @@ class HomeState {
     }
 
     fun home() {
+        closePhones()
         endUndo()
         playDown = null
         finishBy = null
@@ -901,9 +949,31 @@ class HomeState {
     }
 }
 
+private class Library {
+    var saved by mutableStateOf<Map<String, SavedTitle>>(emptyMap())
+    var hidden by mutableStateOf<Set<String>>(emptySet())
+    var rated by mutableStateOf<Set<String>>(emptySet())
+}
+
 /** Your dock order and what you've hidden, kept across restarts. */
 private class Layout(ctx: Context) {
     private val p = ctx.getSharedPreferences("dock", Context.MODE_PRIVATE)
+    private companion object {
+        val libraries = WeakHashMap<SharedPreferences, Library>()
+    }
+
+    fun library(ctx: Context): Library = libraries.getOrPut(p) {
+        Taste.init(ctx)
+        Library().also {
+            it.saved = saved
+            it.hidden = cards
+            it.rated = Taste.said(ctx)
+        }
+    }
+
+    fun name(id: String) = p.getString("hidden.$id", null)
+    fun name(id: String, title: String?) = p.edit { putString("hidden.$id", title) }
+
     var saved: Map<String, SavedTitle>
         get() = SavedTitle.decode(p.getString("saved", null))
         set(v) { p.edit { putString("saved", SavedTitle.encode(v.values)) } }
