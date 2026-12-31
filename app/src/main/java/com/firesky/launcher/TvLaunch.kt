@@ -1,6 +1,5 @@
 package com.firesky.launcher
 
-import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -28,8 +27,12 @@ internal object TvLaunch {
         }
     }
 
+    /**
+     * YouTube's results for [query]. Of the forms tried on a TV, only this one works: without the
+     * address it doesn't start, a web address opens its home page, and the same address as a plain
+     * link becomes a question about whatever video is open.
+     */
     fun youtube(ctx: Context, query: String): Boolean =
-        start(ctx, Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).setPackage(YOUTUBE)
-            .putExtra(SearchManager.QUERY, query)) ||
-            view(ctx, "https://www.youtube.com/search?q=" + Uri.encode(query), YOUTUBE)
+        start(ctx, Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH, Uri.parse("youtube://search?query=" + Uri.encode(query)))
+            .setPackage(YOUTUBE))
 }

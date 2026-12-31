@@ -626,12 +626,24 @@ class HomeState {
     /** Takes [c] out of the row and selects what moves into its place. The row is taken as it's drawn: services
      * take turns in it, so the card after this one may fold away behind More while another moves up. */
     private fun replacing(c: Card, remove: () -> Unit) {
-        fun shown() = if (browsing) tonight() else tonight().atHome()
-        val at = shown().indexOfFirst { it.key == c.key }
+        val at = drawn().indexOfFirst { it.key == c.key }
         remove()
+        takePlace(at)
+    }
+
+    /** A change made on a phone, which can take away the title that's selected here. */
+    internal fun fromPhone(change: () -> Unit) {
+        val at = if (onHome) drawn().indexOfFirst { it.key == focusAt } else -1
+        change()
+        if (at >= 0 && drawn().none { it.key == focusAt }) takePlace(at)
+    }
+
+    private fun drawn() = if (browsing) tonight() else tonight().atHome()
+
+    private fun takePlace(at: Int) {
         moved = true
         // Like Right into More, wait for the replacement's focus before replaying a fast OK.
-        val row = shown()
+        val row = drawn()
         val next = (row.getOrNull(at) ?: row.lastOrNull() ?: dock().firstOrNull())?.key
         if (next != null) reveal = Reveal(next)
     }

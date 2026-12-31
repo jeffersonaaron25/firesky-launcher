@@ -13,6 +13,7 @@ internal class PhoneLibrary(
     private val catalogue: PhoneCatalogue,
     private val item: (PhoneTitle, Map<String, AppEntry>) -> JSONObject,
 ) {
+    private companion object { val CHANGES = setOf("save", "remove", "hide", "undo", "like", "dislike", "unrate") }
     private val titleId = Regex("title:[mt][1-9][0-9]{0,9}")
 
     // Some of Home's longer reasons name films the household watched. Keep the
@@ -77,7 +78,8 @@ internal class PhoneLibrary(
     fun change(op: String, title: PhoneTitle?, s: HomeState): JSONObject {
         if (title == null || !titleId.matches(title.key)) return JSONObject().put("error", "Refresh this list and try again.")
         val key = title.key
-        when (op) {
+        if (op !in CHANGES) return JSONObject().put("error", "Unknown action")
+        s.fromPhone { when (op) {
             "save" -> s.saveTitle(SavedTitle(key, title.title, title.pkg.orEmpty(), title.link,
                 title.backdrop, title.minutes, Passed.today()))
             "remove" -> s.unsave(key)
@@ -89,8 +91,7 @@ internal class PhoneLibrary(
                 s.rate(key, title.title, title.pkg.orEmpty(), if (op == "unrate") null else op == "like")
                 s.relearn()
             }
-            else -> return JSONObject().put("error", "Unknown action")
-        }
+        } }
         return JSONObject().put("ok", true)
     }
 }

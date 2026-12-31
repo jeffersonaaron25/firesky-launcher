@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
@@ -117,9 +118,7 @@ internal class PhoneCatalogue(
         val direct = titles.mapNotNull {
             Tmdb.Item(it.key.drop(7).toInt(), it.key.startsWith("title:m"), it.title, false,
                 it.pkg ?: return@mapNotNull null, it.backdrop.orEmpty(), 0.0, null)
-        }.groupBy { it.pkg }.values.map { group ->
-            async(workers) { runCatching { links(group) }.getOrDefault(emptyMap()) }
-        }.awaitAll().fold(emptyMap<String, String>()) { acc, map -> acc + map }
+        }.let { all -> withContext(workers) { runCatching { links(all) }.getOrDefault(emptyMap()) } }
         titles.mapIndexed { i, t -> t.copy(link = direct[t.key], poster = pictures[i].await()) }
             .sortedBy { it.pkg == null }
     }

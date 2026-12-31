@@ -489,6 +489,28 @@ class HomeScreenTest {
     @Test fun notInterestedSelectsThePickThatTakesItsPlace() =
         removingThePickKeepsTheRowShort { chooseOption("Not interested") }
 
+    @Test fun hiddenOnAPhoneThePickThatTakesItsPlaceIsSelected() = removingThePickKeepsTheRowShort {
+        s.fromPhone { s.setHidden("title:t1", "Show 1", true) }
+        settle()
+    }
+
+    @Test fun aChangeOnAPhoneLeavesTheSelectionAloneOtherwise() {
+        s.resume = null
+        suggestions()
+        press(Key.DirectionDown)
+        val on = s.focusAt
+        assertEquals(s.dock().first().key, on)
+        s.fromPhone { s.setHidden("title:t1", "Show 1", true) }
+        settle()
+        assertEquals(on, s.focusAt)
+        press(Key.DirectionUp)
+        assertEquals("t-title:t2", s.focusAt)
+        s.fromPhone { s.setHidden("title:t1", "Show 1", false) }
+        settle()
+        assertTrue(s.tonight().any { it.key == "t-title:t1" })
+        assertTrue(s.focusAt!!.startsWith("t-title:"))
+    }
+
     @Test fun seenItSelectsThePickThatTakesItsPlace() = removingThePickKeepsTheRowShort {
         s.details = mapOf("title:t1" to Details.Info("title:t1", "Show 1", "", "", "", "",
             emptyList(), 0.0, 0, emptyList(), "", null, minutes = 20))
