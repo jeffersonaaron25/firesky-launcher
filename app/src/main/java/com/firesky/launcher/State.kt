@@ -366,10 +366,14 @@ class HomeState {
         if (title.key in saved) return
         keepSaved(mapOf(title.key to title) + saved)
         Passed.opened(title.key)
+        relearn()
     }
 
     internal fun unsave(id: String) {
-        if (id in saved) keepSaved(saved - id)
+        if (id in saved) {
+            keepSaved(saved - id)
+            relearn()
+        }
     }
 
     private fun keepSaved(titles: Map<String, SavedTitle>) {
@@ -473,13 +477,13 @@ class HomeState {
         val bookmarks = savedCards(unavailable, now)
         val gone = if (saved.isEmpty()) unavailable else unavailable + (saved.keys - bookmarks.keys)
         val skip = gone + Passed.resting()
-        val chosen = pool?.let { p -> Picks.row(p, sky(), room, skip, { app(it.pkg) != null && hasArt(it.key) }, week()) }.orEmpty()
+        val chosen = pool?.let { p -> Picks.row(p, sky(), room, skip, { it.pkg !in hiddenApps && app(it.pkg) != null && hasArt(it.key) }, week()) }.orEmpty()
         val picked = chosen.map { p ->
             val a = app(p.cand.pkg)!!
             Card("t-${p.cand.key}", Kind.TITLE, p.cand.pkg, p.tag, p.cand.title, "", hues["t-${p.cand.key}"] ?: a.hue, hideId = p.cand.key, link = p.cand.link, why = p.why)
         }
         val taken = chosen.mapTo(HashSet()) { it.cand.key }
-        val usable = titles.filter { app(it.pkg) != null && hasArt(it.key) && it.key !in taken }
+        val usable = titles.filter { it.pkg !in hiddenApps && app(it.pkg) != null && hasArt(it.key) && it.key !in taken }
         var feed = Tmdb.pick(usable, useMinutes, skip, room - picked.size)
         // Resting cards come back before the row goes short: stepping aside is for making way.
         if (picked.size + feed.size < room && skip.size > gone.size) {

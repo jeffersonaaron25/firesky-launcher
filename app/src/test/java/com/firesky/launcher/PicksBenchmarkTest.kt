@@ -65,6 +65,8 @@ class PicksBenchmarkTest {
         var people = 0
         var apps = 0
         val start = System.nanoTime()
+        val scores = mutableListOf<Int>()
+        val before = listOf(1, 0, 0, 1, 1, 3, 3)
         for (home in homes) {
             var found = 0
             for (id in home.likes) {
@@ -91,11 +93,16 @@ class PicksBenchmarkTest {
                     if (a.cand.tags.any { t -> t.id.startsWith("p:") && b.cand.tags.any { it.id == t.id } }) people++
                 }
             }
+            scores += found
             hits += found
             println("BENCH " + home.name + " " + found + "/" + home.likes.size)
         }
         println("BENCH all pairs=" + (rows * 45) + " " + pairs.toList())
         println("BENCH hits=$hits/$rows pairs=$adjacent reason=$reasons person=$people app=$apps ms=" +
             (System.nanoTime() - start) / 1_000_000)
+        for ((i, hitsForHome) in scores.withIndex()) assertTrue(homes[i].name, hitsForHome >= before[i])
+        assertTrue(hits > before.sum())
+        assertEquals(0, reasons)
+        assertTrue(people < 397 && apps < 198)
     }
 }

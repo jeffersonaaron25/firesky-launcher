@@ -21,7 +21,7 @@ object Facts {
     private const val MISS_MS = 7 * 86_400_000L
 
     /** Something a title shares with others: a person in a role, a keyword or a genre. */
-    class Tag(val role: String, val name: String) {
+    class Tag(val role: String, val name: String, val tmdbId: Int = 0) {
         /** What's compared between titles: a person is the same person whatever they did. */
         val id get() = when (role) { "kw" -> "k:${name.lowercase(Locale.ROOT)}"; "genre" -> "g:$name"; else -> "p:$name" }
     }
@@ -120,7 +120,7 @@ object Facts {
     private fun all(ctx: Context): JSONObject = held ?: runCatching { JSONObject(file(ctx).readText()) }.getOrDefault(JSONObject()).also { held = it }
 
     @Synchronized
-    private fun keep(ctx: Context, i: Info) {
+    internal fun keep(ctx: Context, i: Info) {
         val a = all(ctx)
         a.put(i.key, toJson(i))
         if (a.length() > KEEP) {
@@ -169,17 +169,17 @@ object Facts {
                 val c = crew.getJSONObject(n)
                 val who = c.optString("name").ifBlank { continue }
                 when (c.optString("job")) {
-                    "Director" -> tags += Tag("director", who)
-                    "Director of Photography" -> tags += Tag("dp", who)
-                    "Original Music Composer" -> tags += Tag("music", who)
-                    "Screenplay", "Writer" -> if (writers++ < 2) tags += Tag("writer", who)
+                    "Director" -> tags += Tag("director", who, c.optInt("id"))
+                    "Director of Photography" -> tags += Tag("dp", who, c.optInt("id"))
+                    "Original Music Composer" -> tags += Tag("music", who, c.optInt("id"))
+                    "Screenplay", "Writer" -> if (writers++ < 2) tags += Tag("writer", who, c.optInt("id"))
                 }
             }
         }
-        j.optJSONArray("created_by")?.let { a -> for (n in 0 until a.length()) a.getJSONObject(n).optString("name").takeIf { it.isNotBlank() }?.let { tags += Tag("creator", it) } }
-        credits?.optJSONArray("cast")?.let { cast -> for (n in 0 until minOf(4, cast.length())) cast.getJSONObject(n).optString("name").takeIf { it.isNotBlank() }?.let { tags += Tag("actor", it) } }
+        j.optJSONArray("created_by")?.let { a -> for (n in 0 until a.length()) a.getJSONObject(n).optString("name").takeIf { it.isNotBlank() }?.let { tags += Tag("creator", it, a.getJSONObject(n).optInt("id")) } }
+        credits?.optJSONArray("cast")?.let { cast -> for (n in 0 until minOf(4, cast.length())) cast.getJSONObject(n).optString("name").takeIf { it.isNotBlank() }?.let { tags += Tag("actor", it, cast.getJSONObject(n).optInt("id")) } }
         val kws = j.optJSONObject("keywords")?.let { it.optJSONArray("keywords") ?: it.optJSONArray("results") }
-        if (kws != null) for (n in 0 until minOf(16, kws.length())) kws.getJSONObject(n).optString("name").takeIf { it.isNotBlank() }?.let { tags += Tag("kw", it) }
+        if (kws != null) for (n in 0 until minOf(16, kws.length())) kws.getJSONObject(n).optString("name").takeIf { it.isNotBlank() }?.let { tags += Tag("kw", it, kws.getJSONObject(n).optInt("id")) }
         j.optJSONArray("genres")?.let { g -> for (n in 0 until g.length()) g.getJSONObject(n).optString("name").takeIf { it.isNotBlank() }?.let { tags += Tag("genre", it) } }
         val recs = ArrayList<String>()
         j.optJSONObject("recommendations")?.optJSONArray("results")?.let { r ->
@@ -205,7 +205,7 @@ object Facts {
 
     private fun toJson(i: Info) = JSONObject()
         .put("t", i.title).put("y", i.year)
-        .put("g", JSONArray().apply { i.tags.forEach { put(JSONArray().put(it.role).put(it.name)) } })
+        .put("g", JSONArray().apply { i.tags.forEach { put(JSONArray().put(it.role).put(it.name).put(it.tmdbId)) } })
         .put("r", JSONArray(i.recs)).put("p", JSONArray(i.pkgs)).put("c", i.collection)
         .put("v", i.vote).put("n", i.votes).put("pop", i.popularity).put("b", i.backdrop ?: "").put("at", i.at)
 
@@ -215,9 +215,11 @@ object Facts {
         val g = o.optJSONArray("g") ?: JSONArray()
         return Info(
             key, o.optString("t"), o.optInt("y"),
-            List(g.length()) { g.getJSONArray(it).let { t -> Tag(t.getString(0), t.getString(1)) } },
+            List(g.length()) { g.getJSONArray(it).let { t -> Tag(t.getString(0), t.getString(1), t.optInt(2)) } },
             strings(o.optJSONArray("r")), strings(o.optJSONArray("p")), o.optInt("c"),
-            o.optDouble("v"), o.optInt("n"), o.optDouble("pop"), o.optString("b").ifEmpty { null }, o.optLong("at"),
+            o.optDouble("v"), o.optInt("n"), o.optDouble("pop"), o.optString("b").ifEmpty { null },
+            // Keep pre-ID facts usable while refreshing them within the daily allowance.
+            if (g.optJSONArray(0)?.length() == 2) 0L else o.optLong("at"),
         )
     }
 
@@ -273,6 +275,39 @@ object Facts {
             ).getJSONArray("results")
             JSONObject().put("k", JSONArray().apply { for (n in 0 until minOf(8, r.length())) put(Details.key(true, r.getJSONObject(n).getInt("id"))) })
         }.orEmpty()
+    }
+
+    /** Discover supports people on films only. For shows, use TV credits and
+     * require regional service availability in the same facts check as other candidates. */
+    internal fun discover(
+        ctx: Context, people: List<Int>, themes: List<Int>, providers: List<Int>,
+        api: (String, Map<String, String>) -> JSONObject = { path, params -> Tmdb.api(path, *params.toList().toTypedArray()) },
+    ): List<String> {
+        if (providers.isEmpty()) return emptyList()
+        val services = providers.distinct().sorted().joinToString("|")
+        fun query(path: String, filter: String, ids: List<Int>): List<String> {
+            if (ids.isEmpty()) return emptyList()
+            val values = ids.distinct().sorted().joinToString("|")
+            val key = "discover:$path:$filter:$values:$services:${Prefs.region}"
+            return memo(ctx, key, { strings(it.optJSONArray("k")) }) {
+                val credits = filter.isEmpty()
+                val params = if (credits) emptyMap() else mapOf(filter to values,
+                    "with_watch_providers" to services, "watch_region" to Prefs.region,
+                    "include_adult" to "false", "sort_by" to "popularity.desc")
+                val doc = api(path, params)
+                val keys = (if (credits) listOf("cast", "crew") else listOf("results")).flatMap { field ->
+                    val list = doc.optJSONArray(field) ?: return@flatMap emptyList()
+                    List(list.length()) { list.getJSONObject(it) }
+                }.filter { it.optInt("id") > 0 && !it.optBoolean("adult") }
+                    .sortedByDescending { it.optDouble("popularity", 0.0) }
+                    .map { Details.key(path == "discover/movie", it.getInt("id")) }.distinct().take(8)
+                JSONObject().put("k", JSONArray(keys))
+            }.orEmpty()
+        }
+        val groups = listOf(query("discover/movie", "with_people", people),
+            query("discover/movie", "with_keywords", themes), query("discover/tv", "with_keywords", themes)) +
+            people.take(2).map { query("person/$it/tv_credits", "", listOf(it)) }
+        return (0..7).flatMap { n -> groups.mapNotNull { it.getOrNull(n) } }.distinct()
     }
 
     /** Drops what's kept, after the key or the country changes. */

@@ -608,7 +608,8 @@ class MainActivity : ComponentActivity(), Actions {
             show(pool)
             if (again || pool == null || Picks.stale(ctx)) {
                 val have = s.apps.mapTo(HashSet()) { it.pkg }
-                pool = runCatching { Picks.refresh(ctx, items, have, s.useMinutes, s.hiddenCards) }
+                pool = runCatching { Picks.refresh(ctx, items, have - s.hiddenApps, s.useMinutes, s.hiddenCards,
+                    sky = s.sky(), week = s.week(), saved = s.saved.keys) }
                     .onFailure { android.util.Log.w("FireSkyPicks", "couldn't make picks", it) }.getOrNull() ?: pool
                 show(pool)
             }

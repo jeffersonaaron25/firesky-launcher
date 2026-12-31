@@ -9,19 +9,16 @@ import kotlin.math.pow
 
 /**
  * Picks for the row, each with its reason. From what's been watched on the TV ([Taste]) and what
- * TMDB knows about each title ([Facts]): finishing a title counts for everything it shares with
- * others, watching it twice counts double, giving up early or hiding a pick counts against. Picks
- * come from TMDB's recommendations after what you liked, the rest of series of films you've
- * started, films that suit the weather, and the day's New and Trending list, and only from apps on
- * the TV. What you watched stays here: TMDB is asked about titles by name, and nothing else is sent.
+ * TMDB knows about each title ([Facts]). Explicit ratings carry the most weight. Saves are
+ * a hint, and leaving early mostly affects the subject. Discovery requests carry public
+ * catalogue IDs and provider filters. Histories, feedback and learned weights stay local.
  */
 object Picks {
     private const val TAG = "FireSkyPicks"
-    private const val MAX_AGE_MS = 20 * 3_600_000L
     /** Watched titles looked up on TMDB in one go; a big library is found over a few days. */
-    private const val MATCHES = 40
+    private const val MATCHES = 16
     /** Watched titles whose facts are asked for in one go. */
-    private const val WATCHED_FACTS = 50
+    private const val WATCHED_FACTS = 32
     /** A genre is in so much that it only ever nudges: at most this much, however much of it you watch. */
     internal const val GENRE_MAX = .7f
     /** How much each kind of thread counts. People count more than what a film is about. */
@@ -73,22 +70,23 @@ object Picks {
     /** Something titles share, and how much it counts for or against. */
     class Weight(val id: String, val name: String, val role: String, var w: Float, val from: MutableList<From>)
 
-    class Pool(val profile: Map<String, Weight>, val cands: List<Cand>, val at: Long) {
+    class Pool(val profile: Map<String, Weight>, val cands: List<Cand>, val at: Long, val daySky: String? = null, val dayWeek: Int = 0) {
         val empty get() = profile.isEmpty() || cands.isEmpty()
+        // Constructed on the refresh/cache worker. Home only filters this ordered list.
+        internal val ranked = Ranking.prepare(profile, cands)
     }
 
-    class Pick(val cand: Cand, val tag: String, val why: String)
+    class Pick(val cand: Cand, val tag: String, val why: String, val reasonId: String = "", val subject: String = "")
 
-    class Thread(val tag: Facts.Tag, val weight: Weight) {
-        val w get() = weight.w
-    }
+    class Thread(val tag: Facts.Tag, val weight: Weight, val w: Float = weight.w)
 
     // ---------- What's been learned ----------
 
     /** One watched title, how it went, and when it was last watched. */
-    class Watched(val info: Facts.Info, val verdict: Taste.Verdict, val series: Boolean, val at: Long, val hidden: Boolean = false)
+    class Watched(val info: Facts.Info, val verdict: Taste.Verdict, val series: Boolean, val at: Long, val hidden: Boolean = false, val saved: Boolean = false)
 
     internal fun tail(v: Watched) = when {
+        v.saved -> ", which you saved"
         v.hidden -> ", which you weren't interested in"
         v.verdict == Taste.Verdict.LEFT -> ", which you left early"
         v.verdict == Taste.Verdict.LIKED -> ", which you liked"
@@ -98,10 +96,48 @@ object Picks {
         else -> ", which you finished"
     }
 
-    fun profile(watched: List<Watched>, now: Long) = Picks116.profile(watched, now)
+    internal fun signal(v: Watched) = when {
+        v.hidden -> -.65f
+        v.saved -> .32f
+        v.verdict == Taste.Verdict.LIKED -> 2.2f
+        v.verdict == Taste.Verdict.DISLIKED -> -2.2f
+        v.verdict == Taste.Verdict.LEFT -> -.75f
+        else -> v.verdict.weight
+    }
 
-    fun score(c: Cand, th: List<Thread>) = Picks116.score(c, th)
-    fun solid(c: Cand, th: List<Thread>) = Picks116.solid(c, th)
+    fun profile(watched: List<Watched>, now: Long): Map<String, Weight> {
+        val profile = LinkedHashMap<String, Weight>()
+        for (v in watched.distinctBy { it.info.key }) {
+            val base = signal(v)
+            if (base == 0f) continue
+            val aged = base * .5.pow((now - v.at).coerceAtLeast(0) / HALF_LIFE_MS).toFloat()
+            val tags = v.info.tags.distinctBy { it.id }.filter(::counts)
+            val keywords = tags.count { it.role == "kw" }
+            for (tag in tags) {
+                val w = profile.getOrPut(tag.id) { Weight(tag.id, tag.name, tag.role, 0f, ArrayList()) }
+                val slight = (v.hidden || v.verdict == Taste.Verdict.LEFT) && tag.id.startsWith("p:")
+                val share = when {
+                    slight -> .15f
+                    tag.role == "kw" && keywords > 3 -> 3f / keywords
+                    else -> 1f
+                }
+                w.w += aged * (ROLE[tag.role] ?: 1f) * share
+                w.from += From(v.info.title, tag.role, tail(v), base > 0)
+            }
+        }
+        for (w in profile.values) {
+            val support = w.from.count { it.good == (w.w > 0) }
+            w.w *= when (support) {
+                1 -> .72f
+                2 -> .95f
+                else -> kotlin.math.sqrt(3f / support.coerceAtLeast(3))
+            }
+        }
+        return profile
+    }
+
+    fun score(c: Cand, th: List<Thread>) = Ranking.score(c, th)
+    fun solid(c: Cand, th: List<Thread>) = Ranking.solid(c, th)
 
     fun threads(c: Cand, profile: Map<String, Weight>): List<Thread> =
         c.tags.distinctBy { it.id }.filter(::counts).mapNotNull { t -> profile[t.id]?.takeIf { kotlin.math.abs(it.w) > .01f }?.let { Thread(t, it) } }
@@ -181,7 +217,8 @@ object Picks {
     // ---------- The row ----------
 
     fun row(pool: Pool, sky: String?, room: Int, hidden: Set<String>, ok: (Cand) -> Boolean, week: Int) =
-        Picks116.row(pool, sky, room, hidden, ok, week)
+        Ranking.row(pool.ranked, (pool.daySky ?: sky)?.takeUnless { it == "none" }, room, hidden, ok,
+            pool.dayWeek.takeIf { it != 0 } ?: week)
 
     /** Compare on the same candidates. Only the explicit adb trial may print title names. */
     internal fun comparison(history: List<Watched>, pool: Pool, sky: String?, week: Int): List<String> {
@@ -200,7 +237,7 @@ object Picks {
     @Volatile private var held: Pool? = null
 
     /** Bumped when what's kept changes shape, so an older pool is made again rather than misread. */
-    private const val VERSION = 2
+    private const val VERSION = 3
 
     fun cached(ctx: Context): Pool? = held ?: runCatching {
         JSONObject(file(ctx).readText()).takeIf { it.optInt("v") == VERSION }?.let(::fromJson)
@@ -209,33 +246,50 @@ object Picks {
     /** A phone edited preferences while Home wasn't running. Relearn on the next load. */
     fun invalidate(ctx: Context) { file(ctx).setLastModified(0L) }
 
-    fun stale(ctx: Context) = cached(ctx) == null || System.currentTimeMillis() - file(ctx).lastModified() > MAX_AGE_MS
+    @Volatile private var trial = false
 
-    fun forget(ctx: Context) { held = null; file(ctx).delete() }
+    fun stale(ctx: Context): Boolean {
+        val current = cached(ctx) ?: return true
+        return !trial && (file(ctx).lastModified() == 0L || Passed.today(current.at) != Passed.today())
+    }
+
+    fun forget(ctx: Context) { drop(); file(ctx).delete() }
 
     /** Back to the picks as kept, after trying out a pretend history. */
-    fun drop() { held = null }
+    fun drop() { held = null; trial = false }
 
     /**
      * Learns from what's been watched and gathers what the row could show. Off the main thread: it
      * asks TMDB about each title once, then keeps the answers for two weeks.
      */
-    fun refresh(ctx: Context, feed: List<Tmdb.Item>, have: Set<String>, use: Map<String, Double>, hidden: Set<String>, pretend: List<Taste.Seen>? = null, trialSky: String? = null, trialWeek: Int = 0): Pool? {
+    fun refresh(
+        ctx: Context, feed: List<Tmdb.Item>, have: Set<String>, use: Map<String, Double>, hidden: Set<String>,
+        pretend: List<Taste.Seen>? = null, sky: String? = null, week: Int = 0, saved: Set<String> = emptySet(),
+    ): Pool? {
         if (!Tmdb.on) return null
         val now = System.currentTimeMillis()
         // What's been watched, found on TMDB. A [pretend] history, for trying picks out, is kept nowhere.
-        try {
-            val start = System.nanoTime()
-            val pool = gather(ctx, feed, have, use, hidden, pretend, now) { history, trial ->
-                comparison(history, trial, trialSky, trialWeek).forEach { Log.i(TAG, it) }
-            }
-            val runtime = Runtime.getRuntime()
-            Log.i(TAG, "Refresh ${(System.nanoTime() - start) / 1_000_000} ms, process heap ${(runtime.totalMemory() - runtime.freeMemory()) / 1024} KiB")
-            return pool
+        val start = System.nanoTime()
+        val budget = PickLookups(ctx)
+        val pool = try {
+            gather(ctx, feed, have, use, hidden, pretend, now, budget, saved, sky, week)
         } finally { Facts.flush(ctx) }
+        if (pretend == null) {
+            val tmp = File(file(ctx).path + ".part")
+            tmp.writeText(toJson(pool).toString())
+            tmp.renameTo(file(ctx))
+        }
+        trial = pretend != null
+        held = pool
+        val runtime = Runtime.getRuntime()
+        Log.i(TAG, "Refresh ${(System.nanoTime() - start) / 1_000_000} ms, ${budget.remaining} lookups left, process heap ${(runtime.totalMemory() - runtime.freeMemory()) / 1024} KiB")
+        return pool
     }
 
-    private fun gather(ctx: Context, feed: List<Tmdb.Item>, have: Set<String>, use: Map<String, Double>, hidden: Set<String>, pretend: List<Taste.Seen>?, now: Long, compare: (List<Watched>, Pool) -> Unit): Pool {
+    private fun gather(
+        ctx: Context, feed: List<Tmdb.Item>, have: Set<String>, use: Map<String, Double>, hidden: Set<String>,
+        pretend: List<Taste.Seen>?, now: Long, budget: PickLookups, saved: Set<String>, sky: String?, week: Int,
+    ): Pool {
         if (pretend == null) Taste.seed(ctx)
         val seen = (pretend ?: Taste.all(ctx)).sortedByDescending { it.lastAt }
         // Each title is found once. Not found, it's tried again in a week; TMDB out of reach, next time.
@@ -243,7 +297,7 @@ object Picks {
         var asks = MATCHES
         for (s in seen) if (s.key.isNullOrEmpty()) {
             val kind = if (s.series) true else if (s.pkg == "com.netflix.ninja") null else false
-            val k = Facts.known(ctx, s.title, kind) ?: (if (asks-- > 0) Facts.match(ctx, s.title, kind) else null)
+            val k = Facts.known(ctx, s.title, kind) ?: (if (asks-- > 0 && budget.take()) Facts.match(ctx, s.title, kind) else null)
             if (k.isNullOrEmpty()) continue
             s.key = k
             if (pretend == null) Taste.found(ctx, s, k)
@@ -251,18 +305,22 @@ object Picks {
         // What each is, as kept, and asked for again once it's two weeks old, a few dozen a day.
         var facts = WATCHED_FACTS
         fun about(k: String) = Facts.cached(ctx, k)?.takeIf { now - it.at < 14 * 86_400_000L }
-            ?: (if (facts-- > 0) Facts.get(ctx, k) else Facts.cached(ctx, k))
+            ?: (if (facts-- > 0 && budget.take()) Facts.get(ctx, k) else Facts.cached(ctx, k))
         val watched = seen.mapNotNull { s ->
             val v = Taste.verdict(s, now)
             s.key?.takeIf { it.isNotEmpty() }?.let(::about)?.let { Watched(it, v, s.series || !it.movie, s.lastAt) }
         } + hidden.filter { it.startsWith("title:") }.mapNotNull { k -> about(k)?.let { Watched(it, Taste.Verdict.LEFT, !it.movie, now, hidden = true) } }
-        val profile = profile(watched, now)
+        val bookmarks = if (pretend != null) emptyList() else (saved - hidden).mapNotNull { key ->
+            about(key)?.let { Watched(it, Taste.Verdict.WATCHING, !it.movie, now, saved = true) }
+        }
+        val profile = profile(watched.filter { (it.hidden || it.info.key !in hidden) &&
+            (it.verdict != Taste.Verdict.WATCHING || it.info.key !in saved) } + bookmarks, now)
         if (profile.isEmpty()) { Log.i(TAG, "nothing learned yet from ${seen.size} titles"); return Pool(profile, emptyList(), now) }
-        val seenKeys = watched.map { it.info.key }.toSet()
+        val seenKeys = seen.mapNotNullTo(HashSet()) { it.key } + hidden
         val seenNames = watched.mapTo(HashSet()) { Facts.norm(it.info.title) } + seen.map { Facts.norm(it.title) }
 
         // Where picks could come from.
-        val liked = watched.filter { !it.hidden && it.verdict.weight > 0 }.sortedByDescending { it.verdict.weight * .5.pow((now - it.at) / HALF_LIFE_MS) }
+        val liked = watched.filter { !it.hidden && it.info.key !in hidden && signal(it) > 0 }.sortedByDescending { signal(it) * .5.pow((now - it.at) / HALF_LIFE_MS) }
         val recFrom = HashMap<String, MutableList<String>>()
         liked.take(10).forEach { v -> v.info.recs.forEach { recFrom.getOrPut(it) { ArrayList() } += v.info.title } }
         val fromRecs = recFrom.entries.sortedByDescending { it.value.size }.map { it.key }
@@ -273,8 +331,14 @@ object Picks {
             nextPart(all, seenKeys)?.let { i -> parts[all[i].key] = Triple(seenHere.size, all.size, (i + 1) to seenHere.first().title) }
         }
         val providers = have.mapNotNull(Tmdb::providerOf)
+        val tags = (watched + bookmarks).flatMap { it.info.tags }.filter { it.tmdbId > 0 }
+            .distinctBy { it.id }.filter { (profile[it.id]?.w ?: 0f) > 0f }
+            .sortedByDescending { profile.getValue(it.id).w }
+        val people = tags.filter { it.id.startsWith("p:") }.take(3).map { it.tmdbId }
+        val themes = tags.filter { it.role == "kw" }.take(3).map { it.tmdbId }
+        val discovered = Facts.discover(ctx, people, themes, providers)
         val skyKeys = HashMap<String, MutableSet<String>>()
-        for ((sky, words) in SKIES) {
+        if (providers.isNotEmpty()) for ((sky, words) in SKIES) {
             val ids = words.mapNotNull { Facts.keyword(ctx, it) }
             Facts.about(ctx, ids, providers).forEach { skyKeys.getOrPut(it) { HashSet() } += sky }
         }
@@ -282,12 +346,14 @@ object Picks {
         val feedOf = feedTop.associateBy { it.key }
 
         // Asked about at most this many new titles a day; the rest wait for tomorrow.
-        var budget = 70
-        val wanted = (parts.keys + fromRecs.take(40) + skyKeys.keys + feedTop.map { it.key }).distinct().filter { it !in seenKeys }
+        // Interleave sources so a large recommendation list cannot exhaust the budget alone.
+        val sources = listOf(fromRecs.take(40), discovered, skyKeys.keys.toList(), feedTop.map { it.key })
+        val wanted = (parts.keys + (0 until sources.maxOf { it.size }).flatMap { i -> sources.mapNotNull { it.getOrNull(i) } })
+            .distinct().filter { it !in seenKeys }
         val cands = ArrayList<Cand>()
         for (k in wanted) {
             val info = Facts.cached(ctx, k)?.takeIf { now - it.at < 14 * 86_400_000L }
-                ?: (if (budget-- > 0) Facts.get(ctx, k) else Facts.cached(ctx, k)) ?: continue
+                ?: (if (budget.take()) Facts.get(ctx, k) else Facts.cached(ctx, k)) ?: continue
             // From a series of films, only where you'd start it or the next you haven't seen.
             if (info.movie && info.collection > 0 && !inOrder(k, Facts.collection(ctx, info.collection), parts.keys)) continue
             // Another film by the name of one you've seen reads as that one again.
@@ -305,27 +371,20 @@ object Picks {
             )
         }
         // Direct links into the apps, for the ones likely to be shown.
-        val pool0 = Pool(profile, cands, now)
+        val pool0 = Pool(profile, cands, now, sky ?: "none", week)
         val likely = row(pool0, null, 16, hidden, { true }, 0).map { it.cand } + cands.filter { it.skies.isNotEmpty() }.take(6)
         val links = runCatching { Tmdb.linksFor(likely.filter { it.link == null }.distinctBy { it.key }.map { it.item() }) }.getOrDefault(emptyMap())
-        val pool = Pool(profile, cands.map { c -> links[c.key]?.let { l -> Cand(c.key, c.title, c.pkg, c.backdrop, l, c.tags, c.vote, c.votes, c.feed, c.partSeen, c.partOf, c.part, c.firstSeen, c.skies, c.recFrom) } ?: c }, now)
-        if (pretend == null) runCatching {
-            val tmp = File(file(ctx).path + ".part")
-            tmp.writeText(toJson(pool).toString())
-            tmp.renameTo(file(ctx))
-        }
-        if (pretend != null) compare(watched, pool)
-        held = pool
-        Log.i(TAG, "learned ${profile.size} threads from ${watched.size} titles; ${cands.size} to pick from, ${budget.coerceAtLeast(0)} lookups to spare")
+        val pool = if (links.isEmpty()) pool0 else Pool(profile, cands.map { c -> links[c.key]?.let { l -> Cand(c.key, c.title, c.pkg, c.backdrop, l, c.tags, c.vote, c.votes, c.feed, c.partSeen, c.partOf, c.part, c.firstSeen, c.skies, c.recFrom) } ?: c }, now, sky ?: "none", week)
+        if (pretend != null) comparison(watched, pool, sky, week).forEach { Log.i(TAG, it) }
         return pool
     }
 
     // ---------- Kept on disk ----------
 
-    private fun tagsJson(l: List<Facts.Tag>) = JSONArray().apply { l.forEach { put(JSONArray().put(it.role).put(it.name)) } }
-    private fun tagsOf(a: JSONArray?) = List(a?.length() ?: 0) { a!!.getJSONArray(it).let { t -> Facts.Tag(t.getString(0), t.getString(1)) } }
+    private fun tagsJson(l: List<Facts.Tag>) = JSONArray().apply { l.forEach { put(JSONArray().put(it.role).put(it.name).put(it.tmdbId)) } }
+    private fun tagsOf(a: JSONArray?) = List(a?.length() ?: 0) { a!!.getJSONArray(it).let { t -> Facts.Tag(t.getString(0), t.getString(1), t.optInt(2)) } }
 
-    internal fun toJson(p: Pool) = JSONObject().put("v", VERSION).put("at", p.at)
+    internal fun toJson(p: Pool) = JSONObject().put("v", VERSION).put("at", p.at).put("sky", p.daySky).put("week", p.dayWeek)
         .put("profile", JSONArray().apply {
             p.profile.values.forEach { w ->
                 put(JSONObject().put("id", w.id).put("n", w.name).put("r", w.role).put("w", w.w.toDouble())
@@ -359,6 +418,6 @@ object Picks {
                 c.optInt("ps"), c.optInt("po"), c.optInt("pt"), c.optString("fs"), List(s?.length() ?: 0) { i -> s!!.getString(i) }.toSet(),
                 c.optJSONArray("rf")?.let { a -> List(a.length()) { i -> a.getString(i) } }.orEmpty())
         }
-        return Pool(profile, cands, o.optLong("at"))
+        return Pool(profile, cands, o.optLong("at"), o.optString("sky").ifBlank { null }, o.optInt("week"))
     }
 }
