@@ -1,73 +1,158 @@
 'use strict';
 const $ = id => document.getElementById(id);
-const invitation = location.hash.slice(1);
+let invitation = location.hash.slice(1);
 if (location.hash) history.replaceState(null, '', '/');
 let credential = null;
+const standalone = !!navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+let fromIcon = standalone;
 const tab = Math.random().toString(36).slice(2);
+
+let retryTimer, addressTimer, noAnswerSince, problem;
+let attempts = 0, connecting = false, removed = false;
+function connected() {
+  clearTimeout(retryTimer);
+  clearTimeout(addressTimer);
+  noAnswerSince = problem = null;
+  attempts = 0;
+  $('status').classList.add('online');
+  if ($('status').textContent !== 'Connected') $('status').textContent = 'Connected';
+  $('connection').hidden = true;
+  $('problem').replaceChildren();
+}
 
 async function rpc(body, signal) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), body.op === 'hello' ? 5000 : 23000);
+  const timer = setTimeout(() => controller.abort(), ['hello', 'pair'].includes(body.op) ? 5000 : 23000);
   const stop = () => controller.abort();
   signal?.addEventListener('abort', stop);
+  const key = credential;
   try {
-    const result = await phoneWire.send(credential, body, controller.signal);
-    if (signal?.aborted) throw Error();
-    if (result.asleep) throw Error('asleep');
-    $('status').classList.add('online');
-    $('status').textContent = 'Connected';
-    if (!$('retry').hidden) $('message').textContent = '';
-    $('retry').hidden = true;
+    const result = await phoneWire.send(key, body, controller.signal);
+    if (signal?.aborted || key !== credential || removed) throw Error('cancelled');
+    if (result.asleep && body.op !== 'hello') throw Error('asleep');
+    if (!result.asleep) connected();
     return result;
+  } catch (e) {
+    if (key !== credential) throw Error('cancelled');
+    throw e;
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', stop);
   }
 }
 
-function unreachable(error) {
+function showProblem() {
+  clearTimeout(addressTimer);
+  const box = $('problem');
+  const wasHidden = $('connection').hidden;
+  const message = document.createDocumentFragment();
+  const say = line => message.append(text('p', line));
+  if (removed) say("This phone is no longer connected. Scan a new code on your TV.");
+  else if (problem === 'asleep') say('Your TV is asleep. Turn it on with the remote.');
+  else if (problem === '429') say('Too many attempts. Wait a minute and try again.');
+  else if (navigator.connection?.type === 'cellular') say('Your phone is using mobile data. Join your home Wi-Fi.');
+  else if (!navigator.onLine) say("Your phone isn't connected. Join your home Wi-Fi.");
+  else {
+    message.append(text('h2', "Can't reach your TV"));
+    const list = document.createElement('ul');
+    for (const line of ['Make sure your TV is on.', 'Join the same home Wi-Fi as your TV, not a guest network.', 'Turn off any VPN.']) {
+      list.append(text('li', line));
+    }
+    if (guide.phone && !guide.safari && !guide.embedded) {
+      list.append(text('li', 'If this browser asked for access, check iPhone Settings → Privacy & Security → Local Network.'));
+    }
+    message.append(list);
+    const remaining = 60000 - (Date.now() - noAnswerSince);
+    if (remaining > 0) addressTimer = setTimeout(showProblem, remaining);
+    else say("If all that looks right, your TV's address may have changed. Scan a new code in the TV's Phone panel, then replace the icon.");
+  }
+  // Repeated probes should not keep interrupting a screen reader.
+  if (box.textContent !== message.textContent) box.replaceChildren(message);
+  $('connection').hidden = false;
   $('status').classList.remove('online');
-  $('welcome').hidden = true;
-  const rejected = error.message === '403';
-  const asleep = error.message === 'asleep';
-  $('status').textContent = rejected ? 'Pair again' : asleep ? 'Asleep' : 'Offline';
-  $('message').textContent = rejected ? 'Open FireSky settings on your TV and scan a new Phone code.' :
-    asleep ? 'Your TV is asleep. Wake it with the remote and try again.' :
-    error.message === '429' ? 'Too many attempts. Wait a minute and try again.' :
-    'Can’t reach your TV. Wake it and check that both devices are on the same home Wi-Fi.';
-  $('retry').hidden = false;
+  const status = removed ? 'Pair again' : 'Reconnecting…';
+  if ($('status').textContent !== status) $('status').textContent = status;
+  $('retry').hidden = removed;
+  if (wasHidden) $('connection').scrollIntoView({block:'nearest'});
 }
 
-// A code from the address is new, or comes from an icon this phone was given when it paired. One that
-// no longer works gives way to the one remembered here.
+function unreachable(error) {
+  if (error.message === 'cancelled' || removed) return;
+  problem = error.message;
+  clearTimeout(retryTimer);
+  $('info').close();
+  $('welcome').hidden = true;
+  $('shortcuts').hidden = true;
+  results.hidden = true;
+  $('message').textContent = '';
+  if (problem === '403') {
+    removed = true;
+    credential = null;
+    invitation = '';
+    request?.abort();
+    clearTimeout(debounce);
+    forgetAddress();
+    offerHelper();
+    query.disabled = true;
+    results.replaceChildren();
+    $('shortcuts').replaceChildren();
+    $('feedback').hidden = true;
+  }
+  if (removed || problem === 'asleep' || problem === '429' || !navigator.onLine || navigator.connection?.type === 'cellular') {
+    noAnswerSince = null;
+  } else noAnswerSince ??= Date.now();
+  showProblem();
+  if (!document.hidden && !removed) {
+    const seconds = problem === '429' ? 60 : [3, 5, 8, 15, 30][Math.min(4, attempts++)];
+    retryTimer = setTimeout(connect, seconds * 1000);
+  }
+}
+
+const validCode = code => /^[a-zA-Z0-9_-]{22}\.[a-zA-Z0-9_-]{43}$/.test(code || '');
+// A fresh scan can pair once. A shortcut might share storage with this tab, or open in its own store.
 async function identify() {
   const previous = localStorage.getItem('firesky-phone');
-  const name = navigator.userAgent.match(/iPhone|iPad|Android/)?.[0] || 'Phone';
+  const name = guide.ipad ? 'iPad' : navigator.userAgent.match(/iPhone|Android/)?.[0] || 'Phone';
   const ways = [[invitation, 'pair'], [invitation, 'hello'], [previous, 'hello']];
   for (const [code, op] of invitation === previous ? ways.slice(2) : ways) {
-    if (!/^[a-zA-Z0-9_-]{22}\.[a-zA-Z0-9_-]{43}$/.test(code || '')) continue;
+    if (!validCode(code)) continue;
     credential = code;
+    let answer;
     try {
-      if (!(await rpc(op === 'pair' ? {op, name} : {op})).ok) throw Error();
-      localStorage.setItem('firesky-phone', code);
-      return;
+      answer = await rpc(op === 'pair' ? {op, name} : {op});
+      if (!answer.ok && !answer.asleep) throw Error();
     } catch (error) {
       credential = null;
       if (error.message !== '403') throw error;
+      continue;
     }
+    // An authenticated sleep reply also proves this key is paired. Don't try to pair again.
+    fromIcon = standalone || (op === 'hello' && code === invitation);
+    localStorage.setItem('firesky-phone', code);
+    invitation = '';
+    if (answer.asleep) throw Error('asleep');
+    return;
   }
   throw Error('403');
 }
 
+// Retry a handshake and the current read only. Never replay a tap to open, save or rate something.
 async function connect() {
+  if (document.hidden || connecting || removed) return;
+  clearTimeout(retryTimer);
+  connecting = true;
   try {
-    // An icon on the home screen is already where it's going.
-    $('keep').hidden = Boolean(navigator.standalone || matchMedia('(display-mode: standalone)').matches);
     if (!credential) await identify();
-    else if (!(await rpc({op:'hello'})).ok) throw Error();
-    $('query').disabled = false;
+    else {
+      const answer = await rpc({op:'hello'});
+      if (answer.asleep) throw Error('asleep');
+      if (!answer.ok) throw Error();
+    }
+    offerHelper();
+    query.disabled = false;
     load();
   } catch (error) { unreachable(error); }
+  finally { connecting = false; }
 }
 
 const results = $('results');
@@ -109,11 +194,12 @@ function button(label, run, context) {
   return node;
 }
 
-function notify(message) {
+function notify(message, undo) {
   clearTimeout(feedback);
   $('feedback').textContent = message;
+  if (undo) $('feedback').append(button('Undo', undo));
   $('feedback').hidden = false;
-  feedback = setTimeout(() => { $('feedback').hidden = true; }, 3200);
+  feedback = setTimeout(() => { $('feedback').hidden = true; }, undo ? 10000 : 3200);
 }
 
 const marks = {save:'saved', remove:null, like:'rated', dislike:'rated', hide:'hidden', undo:null};
@@ -122,7 +208,11 @@ const said = {saved:'Saved', rated:'Seen it', hidden:'Not interested'};
 async function send(op, value, origin, item) {
   try {
     const answer = await rpc({op, value});
-    notify(answer.error || confirmation[op] || 'Opening on TV');
+    if (answer.stale) return notify('That took too long. Check your TV before trying again.');
+    if ($('info').open) $('info').close();
+    notify(answer.error || confirmation[op] || 'Opening on TV',
+      !answer.error && op === 'hide' ? () => send('undo', value, results, item) : null);
+    if (op === 'undo' && origin === results) { load(); return; }
     if (answer.error || !origin?.isConnected) return;
     if (section !== 'search') load();
     else if (op in marks) {
@@ -134,14 +224,48 @@ async function send(op, value, origin, item) {
   } catch (error) { unreachable(error); }
 }
 
-function titleRow(item) {
+function picture(src, wide) {
+  const img = document.createElement('img');
+  img.alt = '';
+  img.src = src;
+  if (wide) img.className = 'wide';
+  return img;
+}
+
+let detailRequest;
+$('info').onclose = () => {
+  if ($('info').open) return;
+  detailRequest?.abort();
+  $('detail').replaceChildren();
+  $('infoTitle').textContent = '';
+};
+async function showInfo(item, origin) {
+  const dialog = $('info');
+  const content = $('detail');
+  $('infoTitle').textContent = item.title;
+  const waiting = text('p', 'Loading details…');
+  content.replaceChildren(waiting);
+  dialog.showModal();
+  detailRequest?.abort();
+  detailRequest = new AbortController();
+  const signal = detailRequest.signal;
+  try {
+    const data = await rpc({op:'info', value:item.ref}, signal);
+    if (!dialog.open || signal.aborted) return;
+    const detail = {...item, ...data};
+    const article = titleRow(detail, origin);
+    content.replaceChildren(article);
+    dialog.scrollTop = 0;
+  } catch (error) { if (!signal.aborted) unreachable(error); }
+}
+
+function titleRow(item, origin = null) {
   const row = document.createElement('article');
-  if (item.poster) {
-    const img = document.createElement('img');
-    img.src = item.poster;
-    img.alt = '';
-    row.append(img);
-  }
+  const detail = !!origin;
+  if (item.thumb) {
+    row.className = 'feature';
+    row.append(picture(item.thumb, true));
+  } else if (item.poster) row.append(picture(item.poster));
   const info = document.createElement('div');
   const mode = current();
   const service = mode === 'hidden' || mode === 'rated' ? '' :
@@ -149,14 +273,29 @@ function titleRow(item) {
   if (item.reason) {
     const reason = text('p', item.reason);
     reason.className = 'reason';
-    info.append(reason);
+    const why = document.createElement('div');
+    why.className = 'why';
+    info.append(why);
+    why.append(reason);
     if (mode === 'picks') {
-      const less = button('Less of this', () => send('less', item.ref, row, item), item.reason);
+      const less = button('Less of this', () => send('less', item.ref, origin || row, item), item.reason);
       less.className = 'less';
-      info.append(less);
+      why.append(less);
     }
   }
-  info.append(text('h2', item.title), text('p', [item.year, item.kind, service].filter(Boolean).join(' · ')));
+  if (!detail) info.append(text('h2', item.title));
+  info.append(text('p', [item.year, item.kind, item.length, item.rated, service].filter(Boolean).join(' · ')));
+  if (item.genres) info.append(text('p', item.genres));
+  if (detail) {
+    info.append(text('p', item.error || item.overview || 'A description isn’t available for this title.'));
+    if (item.by) info.append(text('p', item.by));
+    if (item.cast) info.append(text('p', 'With ' + item.cast));
+    if (item.score) info.append(text('p', 'TMDB · ' + Number(item.score).toFixed(1) + '/10'));
+  } else if (item.overview) {
+    const synopsis = text('p', item.overview);
+    synopsis.className = 'synopsis';
+    info.append(synopsis);
+  }
   if (item.mark) {
     const mark = text('p', said[item.mark]);
     mark.className = 'reason';
@@ -164,12 +303,17 @@ function titleRow(item) {
   }
   const actions = document.createElement('div');
   actions.className = 'actions';
-  const action = (label, op) => button(label, () => send(op, item.ref, row, item), item.title);
+  const action = (label, op) => button(label, () => send(op, item.ref, origin || row, item), item.title);
   if (item.open && mode !== 'hidden' && mode !== 'rated') {
     const open = action(item.open, 'open');
     open.className = 'primary';
     actions.append(open);
   }
+  if (!detail) {
+    const details = button('Info', () => showInfo(item, row), item.title);
+    details.setAttribute('aria-haspopup', 'dialog');
+    actions.append(details);
+  } else if (item.trailer) actions.append(action('Trailer on TV', 'trailer'));
   const rating = liked => {
     const rate = action(liked ? 'Liked it' : 'Didn’t like it', liked ? 'like' : 'dislike');
     if (mode === 'rated') rate.setAttribute('aria-pressed', String(item.liked === liked));
@@ -193,7 +337,10 @@ function titleRow(item) {
     toggle.setAttribute('aria-label', 'More actions · ' + item.title);
     toggle.setAttribute('aria-expanded', 'false');
     if (item.open) toggle.className = 'toggle';
-    actions.append(toggle, more);
+    if (detail) {
+      actions.append(more);
+      toggle.click();
+    } else actions.append(toggle, more);
   }
   info.append(actions);
   row.append(info);
@@ -210,18 +357,21 @@ function reasonRow(item) {
 
 function appTile(item) {
   const tile = button(item.title, () => send('app', item.ref));
+  if (item.icon) tile.prepend(picture(item.icon));
   if (item.input) tile.append(text('small', 'HDMI ' + item.input));
   return tile;
 }
 
 async function load(wait = false) {
   clearTimeout(debounce);
+  if (removed || !credential) return;
   request?.abort();
   request = new AbortController();
   const signal = request.signal;
   const op = current();
   const value = op === 'search' ? query.value.trim() : '';
   // What's on screen stays, dimmed, until its replacement is in. Only a different list starts empty.
+  $('shortcuts').hidden = true;
   const keep = shown === op && results.children.length > 0 && (op !== 'search' || value !== '');
   results.classList.toggle('old', keep);
   if (!keep) {
@@ -238,7 +388,17 @@ async function load(wait = false) {
   if (!keep) $('message').textContent = value ? 'Searching…' : 'Loading…';
   try {
     const data = await rpc({op, value, page, tab}, signal);
-    if (signal.aborted || data.stale) return;
+    if (signal.aborted) return;
+    if (data.stale) {
+      results.classList.remove('old');
+      $('message').textContent = 'That took too long. Try again.';
+      return;
+    }
+    if (data.shortcuts?.length) {
+      $('shortcuts').replaceChildren(...data.shortcuts.map(appTile));
+      $('shortcuts').hidden = false;
+    }
+    results.hidden = false;
     const items = data.items || [];
     results.replaceChildren();
     results.classList.remove('old');
@@ -254,7 +414,7 @@ async function load(wait = false) {
         load();
       }));
     }
-    results.append(...items.map(op === 'apps' ? appTile : op === 'reasons' ? reasonRow : titleRow));
+    results.append(...items.map(op === 'apps' ? appTile : op === 'reasons' ? reasonRow : item => titleRow(item)));
     if (data.page || data.more) {
       const controls = document.createElement('div');
       controls.className = 'pages';
@@ -283,7 +443,7 @@ for (const tab of document.querySelectorAll('nav button')) {
     $('heading').textContent = tab.textContent;
     $('field').hidden = section !== 'search';
     window.scrollTo(0, 0);
-    if (!query.disabled) load();
+    if (!query.disabled && !problem) load();
   };
 }
 for (const tab of document.querySelectorAll('#lists button')) {
@@ -292,27 +452,46 @@ for (const tab of document.querySelectorAll('#lists button')) {
     tab.setAttribute('aria-pressed', 'true');
     list = tab.dataset.list;
     page = 0;
-    if (!query.disabled) load();
+    if (!query.disabled && !problem) load();
   };
 }
-// The address holds this phone's key only while you're making the icon, which needs it: an icon opens
-// apart from the browser, and Safari forgets what a page keeps after a week without a visit.
-$('keep').onclick = () => {
-  history.replaceState(null, '', '/#' + credential);
-  $('how').textContent = (/iPhone|iPad/.test(navigator.userAgent) ? 'Tap Share, then Add to Home Screen.' :
-    'Open your browser’s menu, then choose Add to Home screen.') + ' The icon is a key to your TV, so don’t share it.';
-  $('how').hidden = false;
+query.oninput = () => {
+  $('clear').hidden = !query.value;
+  if (!problem) load(true);
 };
-function forgetAddress() {
-  if (location.hash) history.replaceState(null, '', '/');
-  $('how').hidden = true;
-}
-query.oninput = () => { forgetAddress(); load(true); };
 query.onkeydown = event => {
-  if (event.key === 'Enter') { query.blur(); load(); }
+  if (event.key === 'Enter') { query.blur(); problem ? connect() : load(); }
+};
+$('clear').onclick = () => {
+  query.value = '';
+  $('clear').hidden = true;
+  query.focus();
+  if (!problem) load();
 };
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && !query.disabled) connect();
+  clearTimeout(retryTimer);
+  if (!document.hidden) connect();
+});
+window.addEventListener('online', connect);
+window.addEventListener('offline', () => unreachable(Error('offline')));
+navigator.connection?.addEventListener?.('change', () => { if (problem) connect(); });
+// Scanning a replacement code can navigate just the fragment or pair in another tab.
+function replacePairing(code) {
+  if (!validCode(code) || connecting) return;
+  forgetAddress();
+  request?.abort();
+  credential = null;
+  removed = false;
+  invitation = code;
+  connect();
+}
+window.addEventListener('hashchange', () => {
+  const code = location.hash.slice(1);
+  forgetAddress();
+  replacePairing(code);
+});
+window.addEventListener('storage', event => {
+  if (removed && event.key === 'firesky-phone' && validCode(event.newValue)) replacePairing(event.newValue);
 });
 $('retry').onclick = connect;
 connect();

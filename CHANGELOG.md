@@ -11,9 +11,9 @@ The release workflow publishes that section as the release notes, and stops if i
 
 ## Unreleased
 
-- More varied picks from what you like, save and watch
-- Find picks on Disney+, Peacock and Paramount+
-- Choose Less of this on your phone and undo it anytime
+- More varied picks, now with Disney+, Peacock and Paramount+
+- Explore titles and choose Less of this on your phone
+- Keep FireSky on your phone’s home screen for quick access
 
 ## 1.16.0 - 2026-12-31
 

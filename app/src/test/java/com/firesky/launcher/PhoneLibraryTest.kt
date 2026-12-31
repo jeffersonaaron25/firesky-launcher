@@ -102,6 +102,7 @@ class PhoneLibraryTest {
         for (n in 1..3) s.thumbs["t-title:m$n"] = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).asImageBitmap()
         s.titles = listOf(Tmdb.Item(3, true, "Feed", true, pkg, "/art.jpg", 1.0, null))
         val row = first("picks")
+        assertTrue(row.getString("thumb").startsWith("data:image/jpeg;base64,"))
         assertTrue(row.getString("reason").contains(director.name))
         assertFalse(row.toString().contains("PRIVATE"))
         assertTrue(call("less", director.id).has("error"))
@@ -124,6 +125,23 @@ class PhoneLibraryTest {
         assertEquals(2, call("picks").getJSONArray("items").length())
         send("restore", first("reasons"))
         assertEquals(3, call("picks").getJSONArray("items").length())
+    }
+
+    @Test fun infoUsesIssuedReferencesAndOnlyPassesTextAndTrailerAvailability() {
+        val ref = first("search", "Film").getString("ref")
+        val info = Details.Info("title:m1", "Film", "Moss <b>garden</b>", "2030", "G", "1 h",
+            listOf("Comedy"), 7.7, 8, listOf("Mae"), "By Ren", "AbCd1234567")
+        Details.keep(ctx, info)
+        val response = call("info", ref)
+        assertEquals(info.overview, response.getString("overview"))
+        assertEquals("Mae", response.getString("cast"))
+        assertEquals("Comedy", response.getString("genres"))
+        assertFalse(response.getBoolean("trailer"))
+        assertFalse(response.toString().contains("AbCd1234567"))
+        assertFalse(response.toString().contains("https://"))
+        assertTrue(call("info", info.key).has("error"))
+        assertTrue(call("trailer", "https://invalid.example").has("error"))
+        assertTrue(call("trailer", ref).has("error"))
     }
 
     @Test fun libraryWorksWithNoActivityAndAnExistingSave() {

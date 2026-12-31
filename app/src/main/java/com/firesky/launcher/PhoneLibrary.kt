@@ -45,8 +45,14 @@ internal class PhoneLibrary(
             val key = c.hideId?.takeIf(titleId::matches) ?: return@mapNotNull null
             if (c.kind != Kind.TITLE || c.saved || c.pkg !in apps) return@mapNotNull null
             val info = s.details[key]
-            item(PhoneTitle(key, c.title, c.pkg, c.link, backdrop = s.backdrop(c),
+            val backdrop = s.backdrop(c)
+            val thumb = s.thumbs[c.key]
+            val out = item(PhoneTitle(key, c.title, c.pkg, c.link, backdrop = backdrop,
                 minutes = info?.minutes ?: 0, reason = reason(c), reasonId = c.reasonId, subject = c.subject), apps)
+            withContext(Dispatchers.IO) {
+                PhoneMedia.summary(out, info ?: Details.cached(ctx, key))
+                out.put("thumb", PhoneMedia.thumbnail(ctx, thumb, backdrop))
+            }
         }
         return JSONObject().put("items", JSONArray(items))
             .put("reduced", s.less.size)

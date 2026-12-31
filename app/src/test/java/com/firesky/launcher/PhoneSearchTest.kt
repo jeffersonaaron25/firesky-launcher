@@ -1,6 +1,8 @@
 package com.firesky.launcher
 
 import android.content.Intent
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -49,6 +51,22 @@ class PhoneSearchTest {
         { _, c -> launched.add(c) }, { it == "test" })
     private fun call(op: String, value: String = "", allowed: Boolean = true) = runBlocking {
         api.handle(JSONObject().put("op", op).put("value", value)) { allowed }
+    }
+
+    @Test fun searchShortcutsUseVisibleDockOrderAndLocalIconsEvenWithoutAKey() {
+        val image = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888).asImageBitmap()
+        val entries = apps.map { AppEntry(it.pkg, it.label, it.launch, null, image, it.hue) }
+        val phone = PhoneActions(ctx, catalogue, { entries }, { s.hdmi }, { s }, Dispatchers.Unconfined)
+        enabled = false
+        fun get(op: String) = runBlocking { phone.handle(JSONObject().put("op", op)) { true } }
+        val quick = get("search").getJSONArray("shortcuts")
+        assertEquals("extra", quick.getJSONObject(0).getString("ref"))
+        assertTrue(quick.length() in 1..4)
+        assertFalse(quick.toString().contains("secret"))
+        assertFalse(quick.toString().contains("input-"))
+        val png = quick.getJSONObject(0).getString("icon")
+        assertTrue(png.startsWith("data:image/png;base64,"))
+        assertEquals(png, get("apps").getJSONArray("items").getJSONObject(0).getString("icon"))
     }
 
     @Test fun installedFirstHonestLinksAndNoClientChosenIntents() {

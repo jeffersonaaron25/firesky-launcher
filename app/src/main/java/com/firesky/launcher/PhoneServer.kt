@@ -27,6 +27,7 @@ internal class PhoneServer(
         const val LIMIT = 6
         private val files = mapOf(
             "/" to "index.html", "/page.css" to "page.css", "/noble.js" to "noble.js",
+            "/helper.js" to "helper.js",
             "/wire.js" to "wire.js", "/page.js" to "page.js", "/noble.LICENSE" to "noble.LICENSE",
         )
     }

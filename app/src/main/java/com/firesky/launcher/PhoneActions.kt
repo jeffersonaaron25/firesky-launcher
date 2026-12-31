@@ -58,6 +58,7 @@ internal class PhoneActions(
 
     private suspend fun search(query: String, visible: Map<String, AppEntry>, s: HomeState): JSONObject {
         val result = JSONObject().put("youtube", YOUTUBE in visible)
+        if (query.isBlank()) result.put("shortcuts", PhoneMedia.tiles(s.dock().filter { it.kind == Kind.APP }.take(4), visible))
         if (!catalogue.enabled()) return result.put("error", "On your TV, open FireSky settings → New and Trending to add your TMDB key.")
         if (query.isBlank()) return result
         return runCatching {
@@ -85,9 +86,16 @@ internal class PhoneActions(
             val available = s.shownApps.associateBy { it.pkg }
             when (op) {
                 "search" -> search(value, available, s)
-                "apps" -> JSONObject().put("items", JSONArray(s.grid().map {
-                    JSONObject().put("ref", it.ref()).put("title", it.title).put("input", it.port)
-                }))
+                "apps" -> JSONObject().put("items", PhoneMedia.tiles(s.grid(), available))
+                "info", "trailer" -> {
+                    val t = targets.get(value)?.takeIf { it.key.isNotEmpty() }
+                        ?: return@withContext error("Refresh this list and try again.")
+                    if (op == "info") PhoneMedia.details(ctx, t, YOUTUBE in available)
+                    else {
+                        val link = withContext(Dispatchers.IO) { PhoneMedia.trailer(Details.cached(ctx, t.key)) }
+                        opened(allowed() && YOUTUBE in available && TvLaunch.view(ctx, link, YOUTUBE))
+                    }
+                }
                 "app" -> opened(s.grid().firstOrNull { it.ref() == value }?.let { launch(s, it) } == true)
                 "youtube" -> opened(YOUTUBE in available && value.isNotEmpty() && youtube(value))
                 "open" -> {

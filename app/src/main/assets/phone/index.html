@@ -12,26 +12,42 @@
   <link rel="stylesheet" href="/page.css">
   <script defer src="/noble.js"></script>
   <script defer src="/wire.js"></script>
+  <script defer src="/helper.js"></script>
   <script defer src="/page.js"></script>
 </head>
 <body>
   <header>
     <strong><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="17" cy="13" r="8" fill="currentColor" stroke="none"/><path d="M2 22C12 14 17 27 30 18M6 27Q18 31 26 25"/></svg>FireSky</strong>
     <span id="status" role="status">Connecting…</span>
+    <button id="keep" aria-label="Keep FireSky on your home screen" aria-haspopup="dialog" hidden>
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 10V4h16v16h-6M3 17h9M7.5 12.5v9"/></svg>
+    </button>
   </header>
+  <aside id="connection" hidden>
+    <div role="alert" id="problem"></div>
+    <button id="retry">Try again</button>
+  </aside>
+  <aside id="invite" hidden>
+    <img src="/icon.png" width="48" height="48" alt="">
+    <div><h2>Keep FireSky on your home screen</h2>
+      <button id="show" class="primary" aria-haspopup="dialog">Show me</button>
+      <button id="later">Not now</button>
+    </div>
+  </aside>
   <main>
     <h1 id="heading">Search</h1>
-    <label id="field">
+    <div id="field">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m16 16 5 5"/></svg>
       <input type="search" id="query" placeholder="Find a film or show" aria-label="Find a film or show" maxlength="160" autocomplete="off" enterkeyhint="search" disabled>
-    </label>
+      <button id="clear" aria-label="Clear search" hidden>×</button>
+    </div>
     <div id="lists" role="group" aria-label="Library" hidden>
       <button data-list="saved" aria-pressed="true">Saved</button>
       <button data-list="rated" aria-pressed="false">Rated</button>
       <button data-list="hidden" aria-pressed="false">Not interested</button>
     </div>
     <p id="message" role="status"></p>
-    <button id="retry" hidden>Try again</button>
+    <div class="grid" id="shortcuts" aria-label="Dock apps" role="group" hidden></div>
     <div id="welcome" hidden>
       <svg viewBox="0 0 340 162" aria-hidden="true">
         <defs>
@@ -48,12 +64,30 @@
         <path fill="#1a203e" d="m0 96 65 13 45 21 52 4L54 162H0zM340 88l-69 22-65 18 53 9-71 25h152z"/>
       </svg>
       <h2>Pick something for your TV</h2>
-      <p>Search here or open an app below.</p>
-      <button id="keep">Keep FireSky on your home screen</button>
-      <p id="how" role="status" hidden></p>
+      <p>Search here or open an app.</p>
+
     </div>
     <div id="results"></div>
   </main>
+  <dialog id="helper" aria-labelledby="guide">
+    <button class="close" aria-label="Close instructions" autofocus>×</button>
+    <h2 id="guide">Keep FireSky on your home screen</h2>
+    <p>This icon works at home, on the same network as your TV.</p>
+    <ol id="steps"></ol>
+    <div id="embedded" hidden>
+      <p>Browsers inside other apps often can’t add icons. Copy this link and open it in your usual browser.</p>
+      <input id="address" readonly aria-label="Private pairing link">
+      <button id="copy">Copy link</button>
+      <p id="copied" role="status"></p>
+    </div>
+    <p class="warning">The icon and link are keys to your TV. Don’t share either one.</p>
+    <button class="done primary">Done</button>
+  </dialog>
+  <dialog id="info" aria-labelledby="infoTitle">
+    <button class="close" aria-label="Close title info" autofocus>×</button>
+    <h2 id="infoTitle"></h2>
+    <div id="detail"></div>
+  </dialog>
   <div id="feedback" role="status" hidden></div>
   <nav aria-label="FireSky">
     <button data-page="search" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m16 16 5 5"/></svg>Search</button>
