@@ -286,7 +286,7 @@ private fun handleKey(s: HomeState, act: Actions, e: KeyEvent, fm: FocusManager)
         if (up && (e.key == Key.Back || e.key == Key.Menu || isOk(e))) { if (s.phoneUrl != null) act.phone(false); s.guide = false; Sfx.back() }
         return true
     }
-    if (s.settings) return settingsKey(s, act, e)
+    if (s.settings || s.managingPhones) return settingsKey(s, act, e)
     s.detail?.let { return detailKey(s, act, it, e) }
     s.finishBy?.let { f ->
         val now = System.currentTimeMillis()
@@ -365,6 +365,13 @@ private fun handleKey(s: HomeState, act: Actions, e: KeyEvent, fm: FocusManager)
         val dockIndex = dock?.indexOfFirst { it.key == s.current } ?: -1
         val row = if (dockIndex >= 0) dock else s.rows.getOrNull(1)
         val i = if (dockIndex >= 0) dockIndex else row?.indexOfFirst { it.key == s.current } ?: -1
+        // The corner is a row of its own: the phone, then the weather. Left and Right stop at its ends too.
+        val corner = s.corner()
+        val c = corner.indexOfFirst { it.key == s.current }
+        if (c >= 0) {
+            neighbour = corner.getOrNull(c + if (dir == FocusDirection.Left) -1 else 1)?.key
+            if (neighbour == null) { if (e.type == KeyEventType.KeyDown) Sfx.edge(); return true }
+        }
         // The dock is in visual order. A held arrow doesn't need a spatial search of the
         // entire focus tree on every repeat. Keep Compose's search as a fallback.
         if (dockIndex >= 0) neighbour = dock?.getOrNull(i + if (dir == FocusDirection.Left) -1 else 1)?.key
@@ -664,6 +671,7 @@ private fun Screen(s: HomeState, act: Actions) {
     val motion = remember(s.settingsTick) { Prefs.motion }
     val appColours = remember(s.settingsTick) { Prefs.appColours }
     val wx = s.wxCard()
+    val phone = s.phoneCard()
     // Which tile is selected is read only by the few things that follow it, so moving along a row
     // redraws the two tiles involved and the hero, not the whole screen.
     val focused = remember { mutableStateOf<String?>(null) }
@@ -675,10 +683,10 @@ private fun Screen(s: HomeState, act: Actions) {
     val hero = remember {
         derivedStateOf {
             val f = focused.value
-            (listOfNotNull(s.wxCard()) + tonight + dock).firstOrNull { it.key == f } ?: tonight.firstOrNull() ?: dock.firstOrNull()
+            (s.corner() + tonight + dock).firstOrNull { it.key == f } ?: tonight.firstOrNull() ?: dock.firstOrNull()
         }
     }
-    val inShelf = remember { derivedStateOf { val f = focused.value; f == HomeState.WX || tonight.any { it.key == f } } }
+    val inShelf = remember { derivedStateOf { val f = focused.value; f == HomeState.WX || f == HomeState.PHONE || tonight.any { it.key == f } } }
     val at = remember { derivedStateOf { val f = focused.value; tonight.indexOfFirst { it.key == f } } }
 
     // Back from the idle screen, the sky's next picture keeps the chip busy for a moment, so the cards wait
@@ -712,7 +720,7 @@ private fun Screen(s: HomeState, act: Actions) {
     }
     // Otherwise focus stays where you left it, unless that tile has gone. Closing All apps goes
     // back to the tile that opened it: whatever caught focus as it closed doesn't count.
-    val keys = (listOfNotNull(wx) + tonight + dock).map { it.key }
+    val keys = (listOfNotNull(phone, wx) + tonight + dock).map { it.key }
     // Back restores the opener. Home and wake discard it along with the old scroll position.
     var beforeAll by remember(s.homeTick) { mutableStateOf<String?>(null) }
     LaunchedEffect(s.allApps) { if (s.allApps) beforeAll = focused.value }
@@ -828,7 +836,7 @@ private fun Screen(s: HomeState, act: Actions) {
         val statusAlpha by animateFloatAsState(if (clockOnly) 0f else 1f, tween(if (clockOnly) 350 else 250), label = "status")
         val statusWidth = remember { mutableIntStateOf(0) }
         Status(
-            s, wx, now, motion, req(HomeState.WX), { select(it.key); s.focusAt = it.key },
+            s, wx, phone, now, motion, ::req, { select(it.key); s.focusAt = it.key },
             behind.align(Alignment.TopEnd).padding(top = z.d(42), end = z.d(60))
                 .onSizeChanged { statusWidth.intValue = it.width }
                 .rising(200f, always = true).graphicsLayer { alpha = statusAlpha },
@@ -934,11 +942,11 @@ private fun Follow(
     val z = LocalDz.current
     // Waiting for you to settle means moving quickly along the row costs the backdrop nothing.
     val c = hero.value
-    val tint = c?.hue?.takeIf { appColours && c.kind != Kind.WEATHER }
+    val tint = c?.hue?.takeIf { appColours && c.kind != Kind.WEATHER && c.kind != Kind.PHONE }
     LaunchedEffect(c?.key, tint, s.live, s.liveOk) {
         c ?: return@LaunchedEffect
         val id = when (c.kind) {
-            Kind.WEATHER -> null
+            Kind.WEATHER, Kind.PHONE -> null
             Kind.PS5 -> "ps5"
             Kind.HDMI -> "hdmi-${c.port}"
             Kind.SETTINGS -> "settings"
@@ -1123,7 +1131,10 @@ private fun Points(notes: List<String>) {
 }
 
 @Composable
-private fun Status(s: HomeState, wx: Card?, now: Calendar, motion: Boolean, req: FocusRequester, onFocus: (Card) -> Unit, m: Modifier) {
+private fun Status(
+    s: HomeState, wx: Card?, phone: Card?, now: Calendar, motion: Boolean, req: (String) -> FocusRequester,
+    onFocus: (Card) -> Unit, m: Modifier,
+) {
     val z = LocalDz.current
     Row(
         m.onGloballyPositioned { s.rects[STATUS] = it.boundsInRoot() },
@@ -1143,34 +1154,56 @@ private fun Status(s: HomeState, wx: Card?, now: Calendar, motion: Boolean, req:
                 T(it, 19f)
             }
         }
+        if (phone != null) Chip(motion, req(HomeState.PHONE), { onFocus(phone) }, s::openPhones) { lift ->
+            PhoneIcon(lerp(Color.White, Color(0xFF111111), lift), dim = Phones.hub?.paired.isNullOrEmpty() && lift == 0f, inUse = phone.on == true)
+        }
         val w = s.wx
-        if (w != null && wx != null) {
-            var f by remember { mutableStateOf(false) }
-            val lift by animateFloatAsState(if (f) 1f else 0f, tween(if (motion) 170 else 0), label = "chip")
-            var down by remember { mutableStateOf(false) }
-            Row(
-                Modifier
-                    .focusRequester(req)
-                    .onFocusChanged { f = it.isFocused; if (it.isFocused) { onFocus(wx); if (Sfx.armed) Sfx.move(9) } }
-                    .focusable()
-                    .onKeyEvent { e ->
-                        if (!isOk(e)) return@onKeyEvent false
-                        if (e.type == KeyEventType.KeyDown) down = true
-                        else if (e.type == KeyEventType.KeyUp && down) { down = false; s.panel = true; Sfx.select() }
-                        true
-                    }
-                    .graphicsLayer { scaleX = if (motion) 1 + .08f * lift else 1f; scaleY = scaleX }
-                    .height(z.d(48))
-                    .background(Color.White.copy(alpha = lift), RoundedCornerShape(50))
-                    .padding(horizontal = z.d(14)),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(z.d(8)),
-            ) {
-                WeatherIcon(w.code, w.isDay, 28f)
-                T("${w.temp}°", 26f, 400, color = lerp(Color.White, Color(0xFF111111), lift))
-            }
+        if (w != null && wx != null) Chip(motion, req(HomeState.WX), { onFocus(wx) }, { s.panel = true }) { lift ->
+            WeatherIcon(w.code, w.isDay, 28f)
+            T("${w.temp}°", 26f, 400, color = lerp(Color.White, Color(0xFF111111), lift))
         }
         Clock(now)
+    }
+}
+
+/** Something in the corner the remote can select: plain until it's selected, then dark on white. */
+@Composable
+private fun Chip(motion: Boolean, req: FocusRequester, onFocus: () -> Unit, open: () -> Unit, content: @Composable (lift: Float) -> Unit) {
+    val z = LocalDz.current
+    var f by remember { mutableStateOf(false) }
+    val lift by animateFloatAsState(if (f) 1f else 0f, tween(if (motion) 170 else 0), label = "chip")
+    var down by remember { mutableStateOf(false) }
+    Row(
+        Modifier
+            .focusRequester(req)
+            .onFocusChanged { f = it.isFocused; if (it.isFocused) { onFocus(); if (Sfx.armed) Sfx.move(9) } }
+            .focusable()
+            .onKeyEvent { e ->
+                if (!isOk(e)) return@onKeyEvent false
+                if (e.type == KeyEventType.KeyDown) down = true
+                else if (e.type == KeyEventType.KeyUp && down) { down = false; open(); Sfx.select() }
+                true
+            }
+            .graphicsLayer { scaleX = if (motion) 1 + .08f * lift else 1f; scaleY = scaleX }
+            .height(z.d(48))
+            .background(Color.White.copy(alpha = lift), RoundedCornerShape(50))
+            .padding(horizontal = z.d(14)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(z.d(8)),
+    ) { content(lift) }
+}
+
+/** Dim until a phone is paired. The green dot is a phone in use now; the words say so too when it's selected. */
+@Composable
+private fun PhoneIcon(ink: Color, dim: Boolean, inUse: Boolean) {
+    val z = LocalDz.current
+    Canvas(Modifier.size(z.d(22), z.d(30))) {
+        val line = size.width * .1f
+        val c = if (dim) ink.copy(alpha = .55f) else ink
+        val body = Size(size.width * .76f, size.height - line)
+        drawRoundRect(c, Offset(line / 2, line / 2), body, CornerRadius(size.width * .17f), style = Stroke(line))
+        drawLine(c, Offset(line / 2 + body.width * .36f, size.height * .83f), Offset(line / 2 + body.width * .64f, size.height * .83f), line, StrokeCap.Round)
+        if (inUse) drawCircle(Color(0xFF3DDC84), size.width * .21f, Offset(size.width * .79f, size.width * .21f))
     }
 }
 

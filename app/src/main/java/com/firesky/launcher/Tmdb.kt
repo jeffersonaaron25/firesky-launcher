@@ -29,7 +29,7 @@ object Tmdb {
     private const val CARD_PX = 400
     private const val NEW_DAYS = 60
     /** News, reality, soap and talk: not what a home screen should lead with. */
-    private const val SKIP_GENRES = "10763,10764,10766,10767"
+    internal const val SKIP_GENRES = "10763,10764,10766,10767"
 
     val on get() = Prefs.tmdbKey.isNotBlank()
 
@@ -91,6 +91,9 @@ object Tmdb {
 
     /** Said without the address, which has the TMDB key in it. */
     private class Refused(code: Int) : java.io.IOException("HTTP $code")
+
+    /** No answer came at all: no network, rather than TMDB saying no. */
+    internal fun unreached(e: Throwable) = e is java.io.IOException && e !is Refused
 
     private fun get(url: String, agent: String = "FireSky/0.1", quick: Boolean = false): String {
         val c = URL(url).openConnection() as HttpURLConnection

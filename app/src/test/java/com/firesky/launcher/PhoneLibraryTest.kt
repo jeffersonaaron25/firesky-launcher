@@ -65,6 +65,24 @@ class PhoneLibraryTest {
         assertEquals(setOf("title:m3"), s.hiddenCards)
     }
 
+    @Test fun undoingNotInterestedBringsTheBookmarkBackToo() {
+        val s = state()
+        active = s
+        val result = first("search", "film")
+        send("save", result)
+        val kept = s.saved.getValue("title:m1")
+        send("hide", result)
+        assertTrue(s.saved.isEmpty())
+        send("undo", result)
+        assertEquals(kept, s.saved["title:m1"])
+        assertTrue(s.hiddenCards.isEmpty())
+        // Only what it took away: a title that wasn't saved doesn't become so.
+        send("remove", result)
+        send("hide", result)
+        send("undo", result)
+        assertTrue(s.saved.isEmpty())
+    }
+
     @Test fun forYouUsesHomesActualSuggestionsAndUndoRestoresEligibility() {
         val s = state()
         active = s

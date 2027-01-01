@@ -86,7 +86,7 @@ object Facts {
      * or null when TMDB couldn't be asked, so it's tried again. Near misses are left alone: a wrong
      * match would teach the wrong taste. [series] narrows it to shows or to films.
      */
-    fun match(ctx: Context, name: String, series: Boolean?): String? {
+    fun match(ctx: Context, name: String, series: Boolean?, failed: (Throwable) -> Unit = {}): String? {
         known(ctx, name, series)?.let { return it }
         val want = norm(name)
         val memo = memoOf(name, series)
@@ -101,7 +101,7 @@ object Facts {
                 val tv = o.optString("media_type").ifEmpty { if (series == true) "tv" else "movie" } == "tv"
                 Details.key(!tv, o.getInt("id"))
             }
-        }.onFailure { Log.w(TAG, "Title lookup failed: ${it.javaClass.simpleName}") }.getOrElse { return null }
+        }.onFailure { Log.w(TAG, "Title lookup failed: ${it.javaClass.simpleName}"); failed(it) }.getOrElse { return null }
         synchronized(this) {
             val all = matches(ctx)
             all.put(memo, JSONObject().put("k", found ?: "").put("at", System.currentTimeMillis()))
@@ -143,13 +143,13 @@ object Facts {
     fun cached(ctx: Context, key: String): Info? = synchronized(this) { all(ctx).optJSONObject(key) }?.let { fromJson(key, it) }
 
     /** What's kept, or else asked for. An old answer still serves if TMDB can't be reached. Off the main thread. */
-    fun get(ctx: Context, key: String): Info? {
+    fun get(ctx: Context, key: String, failed: (Throwable) -> Unit = {}): Info? {
         val old = cached(ctx, key)
         if (old != null && System.currentTimeMillis() - old.at < MAX_AGE_MS) return old
-        return fetch(ctx, key) ?: old
+        return fetch(ctx, key, failed) ?: old
     }
 
-    fun fetch(ctx: Context, key: String): Info? = runCatching {
+    fun fetch(ctx: Context, key: String, failed: (Throwable) -> Unit = {}): Info? = runCatching {
         if (!Tmdb.on) return null
         val movie = key.startsWith("title:m")
         val id = key.substringAfter("title:").drop(1).toInt()
@@ -158,7 +158,7 @@ object Facts {
             "append_to_response" to "credits,keywords,recommendations,watch/providers",
         )
         parse(key, j, movie, Prefs.region).also { keep(ctx, it) }
-    }.onFailure { Log.w(TAG, "Title lookup failed: ${it.javaClass.simpleName}") }.getOrNull()
+    }.onFailure { Log.w(TAG, "Title lookup failed: ${it.javaClass.simpleName}"); failed(it) }.getOrNull()
 
     internal fun parse(key: String, j: JSONObject, movie: Boolean, region: String): Info {
         val tags = ArrayList<Tag>()
@@ -277,6 +277,13 @@ object Facts {
         }.orEmpty()
     }
 
+    /** A chat show someone was a guest on. Those are the most popular credits most actors have, and say nothing about their work. */
+    private fun guest(o: JSONObject): Boolean {
+        val skip = Tmdb.SKIP_GENRES.split(',').map(String::toInt)
+        val genres = o.optJSONArray("genre_ids")
+        return o.optString("character").startsWith("Self") || (0 until (genres?.length() ?: 0)).any { genres!!.optInt(it) in skip }
+    }
+
     /** Discover supports people on films only. For shows, use TV credits and
      * require regional service availability in the same facts check as other candidates. */
     internal fun discover(
@@ -293,12 +300,13 @@ object Facts {
                 val credits = filter.isEmpty()
                 val params = if (credits) emptyMap() else mapOf(filter to values,
                     "with_watch_providers" to services, "watch_region" to Prefs.region,
-                    "include_adult" to "false", "sort_by" to "popularity.desc")
+                    "include_adult" to "false", "sort_by" to "popularity.desc") +
+                    if (path == "discover/tv") mapOf("without_genres" to Tmdb.SKIP_GENRES) else emptyMap()
                 val doc = api(path, params)
                 val keys = (if (credits) listOf("cast", "crew") else listOf("results")).flatMap { field ->
                     val list = doc.optJSONArray(field) ?: return@flatMap emptyList()
                     List(list.length()) { list.getJSONObject(it) }
-                }.filter { it.optInt("id") > 0 && !it.optBoolean("adult") }
+                }.filter { it.optInt("id") > 0 && !it.optBoolean("adult") && !(credits && guest(it)) }
                     .sortedByDescending { it.optDouble("popularity", 0.0) }
                     .map { Details.key(path == "discover/movie", it.getInt("id")) }.distinct().take(8)
                 JSONObject().put("k", JSONArray(keys))

@@ -1,11 +1,14 @@
 package com.firesky.launcher
 
+import android.os.Looper
+import android.os.PowerManager
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.net.InetAddress
 import java.net.Socket
@@ -59,6 +62,80 @@ class PhoneLinkTest {
         assertNull(again.receive(frame(code, 2, "hello")))
         assertNotNull(again.receive(frame(code, 100, "hello")))
         assertNull(again.receive(frame(code, 3, "hello")))
+    }
+
+    private fun ask(hub: PhoneHub, code: String, seq: Long, op: String): JSONObject {
+        val (id, key) = code.split('.')
+        val host = "127.0.0.1:" + hub.port
+        val body = frame(code, seq, op)
+        val reply = Socket(address, hub.port).use {
+            it.soTimeout = 2500
+            it.getOutputStream().write("POST /api HTTP/1.1\r\nHost: $host\r\nOrigin: http://$host\r\nContent-Length: ${body.length}\r\n\r\n$body".toByteArray())
+            it.getInputStream().bufferedReader().readText()
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        if (!reply.startsWith("HTTP/1.1 200")) return JSONObject().put("refused", true)
+        val sealed = JSONObject(reply.substringAfter("\r\n\r\n"))
+        val iv = JSONObject(body).getString("iv")
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(javax.crypto.Cipher.DECRYPT_MODE, javax.crypto.spec.SecretKeySpec(PhoneWire.decode(key), "AES"),
+                javax.crypto.spec.GCMParameterSpec(128, PhoneWire.decode(sealed.getString("iv"))))
+            updateAAD("firesky.1|$id|$seq|reply|$iv".toByteArray())
+        }
+        return JSONObject(String(cipher.doFinal(PhoneWire.decode(sealed.getString("box")))))
+    }
+
+    @Test fun aPhoneIsInUseWhileItsPageSaysSoAndOnlyAWakeReachesASleepingTv() {
+        var wakes = 0
+        val acted = mutableListOf<String>()
+        val hub = PhoneHub(ctx, { address }, 0, { wakes++; true }) { b, _ -> acted += b.getString("op"); JSONObject().put("ok", true) }
+        val power = shadowOf(ctx.getSystemService(PowerManager::class.java))
+        val main = shadowOf(Looper.getMainLooper())
+        try {
+            hub.show()
+            val code = hub.code!!.substringAfter('#')
+            ask(hub, code, 1, "pair")
+            ask(hub, code, 2, "hello")
+            assertEquals("iPhone", hub.using)
+            main.idleFor(20, TimeUnit.SECONDS)
+            ask(hub, code, 3, "hello")
+            main.idleFor(20, TimeUnit.SECONDS)
+            assertEquals("iPhone", hub.using)
+            main.idleFor(11, TimeUnit.SECONDS)
+            assertNull(hub.using)
+            assertEquals(1, hub.paired.size)
+            // Asleep: asking doesn't wake it, and it isn't in use. Only asking it to wake does.
+            power.setIsInteractive(false)
+            assertTrue(ask(hub, code, 4, "hello").getBoolean("asleep"))
+            assertTrue(ask(hub, code, 5, "open").getBoolean("asleep"))
+            assertEquals(0, wakes)
+            assertTrue(acted.isEmpty())
+            assertNull(hub.using)
+            assertTrue(ask(hub, code, 6, "wake").getBoolean("ok"))
+            assertEquals(1, wakes)
+            power.setIsInteractive(true)
+            ask(hub, code, 7, "hello")
+            assertEquals("iPhone", hub.using)
+            hub.remove(hub.paired.single().id)
+            assertNull(hub.using)
+            hub.show()
+            assertTrue(ask(hub, code, 8, "wake").has("refused"))
+            assertEquals(1, wakes)
+        } finally { hub.stop(); power.setIsInteractive(true) }
+    }
+
+    @Test fun wakingTurnsTheScreenOnWithoutKeepingItOn() {
+        val power = shadowOf(ctx.getSystemService(PowerManager::class.java))
+        assertTrue(wakeTv(ctx))
+        assertNull(org.robolectric.shadows.ShadowPowerManager.getLatestWakeLock())
+        power.setIsInteractive(false)
+        try {
+            assertTrue(wakeTv(ctx))
+            val lock = org.robolectric.shadows.ShadowPowerManager.getLatestWakeLock()
+            assertTrue(lock.isHeld)
+            shadowOf(Looper.getMainLooper()).idleFor(4, TimeUnit.SECONDS)
+            assertFalse(lock.isHeld)
+        } finally { power.setIsInteractive(true) }
     }
 
     private fun send(request: String): String = Socket(address, hub.port).use {

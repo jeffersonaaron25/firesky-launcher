@@ -18,7 +18,7 @@ internal object PhoneMedia {
     private val icons = WeakHashMap<ImageBitmap, String>()
 
     private fun Bitmap.encode(icon: Boolean): String? {
-        val width = if (icon) 56 else 384
+        val width = if (icon) 144 else 384
         val bitmap = if (this.width <= width) this else Bitmap.createScaledBitmap(
             this, width, (height * width / this.width).coerceAtLeast(1), true)
         val data = ByteArrayOutputStream()

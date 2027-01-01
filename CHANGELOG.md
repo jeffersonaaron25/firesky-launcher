@@ -12,6 +12,8 @@ The release workflow publishes that section as the release notes, and stops if i
 ## Unreleased
 
 - More varied picks, now with Disney+, Peacock and Paramount+
+- Connect a phone from the new icon beside the weather
+- Wake the TV from your phone
 - Explore titles and choose Less of this on your phone
 - Keep FireSky on your phone’s home screen for quick access
 

@@ -44,10 +44,25 @@ private fun homeAddress(): InetAddress? = runCatching {
         .firstOrNull { it.isSiteLocalAddress }
 }.getOrNull()
 
+/**
+ * Turns the screen on, as a press on the remote would. FireSky sees it as any other wake and comes up.
+ * The lock is only held long enough to do that: after it, the TV sleeps by its own rules again.
+ */
+@Suppress("DEPRECATION") // The only kind of lock that can turn a screen on.
+internal fun wakeTv(ctx: Context): Boolean = runCatching {
+    val power = ctx.getSystemService(PowerManager::class.java)
+    if (!power.isInteractive) power.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "FireSky:phone").acquire(3_000)
+    true
+}.getOrDefault(false)
+
+/** Two missed hellos from an open page, and it's been closed. */
+private const val QUIET_MS = 30_000L
+
 internal class PhoneHub(
     private val ctx: Context,
     private val address: () -> InetAddress? = ::homeAddress,
     private val fixedPort: Int = 48116,
+    private val wake: () -> Boolean = { wakeTv(ctx) },
     private val action: PhoneAction,
 ) {
     private val vault = PhoneVault(ctx)
@@ -64,6 +79,11 @@ internal class PhoneHub(
     var connected by mutableStateOf<String?>(null)
         private set
     var index by mutableIntStateOf(0)
+    /** The phone with FireSky's page open now, by name. A page that's on screen is heard from every 15 seconds. */
+    var using by mutableStateOf<String?>(null)
+        private set
+    private var usingId: String? = null
+    private val quiet = Runnable { using = null; usingId = null }
     private var panel = false
     private val work = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val searches = ConcurrentHashMap<String, CompletableDeferred<JSONObject>>()
@@ -87,6 +107,7 @@ internal class PhoneHub(
     fun remove(id: String) {
         vault.remove(id)
         paired = devices
+        if (usingId == id) { main.removeCallbacks(quiet); quiet.run() }
         index = 0
         if (connected != null) connected = null
         refresh()
@@ -118,6 +139,7 @@ internal class PhoneHub(
 
     fun stop() {
         stopped = true
+        main.removeCallbacks(quiet)
         hide()
         work.cancel()
     }
@@ -145,6 +167,17 @@ internal class PhoneHub(
         }
     }
 
+    private fun heard(id: String) {
+        main.post {
+            val name = paired.firstOrNull { it.id == id }?.name
+            if (stopped || name == null) return@post
+            usingId = id
+            using = name
+            main.removeCallbacks(quiet)
+            main.postDelayed(quiet, QUIET_MS)
+        }
+    }
+
     private fun exchange(text: String): String? {
         val request = vault.receive(text) ?: return null
         val allowed = { !stopped && vault.allowed(request.id) }
@@ -162,11 +195,14 @@ internal class PhoneHub(
                 }
                 JSONObject().put("ok", true)
             }
+            "wake" -> if (allowed() && wake()) JSONObject().put("ok", true)
+                else JSONObject().put("error", "Couldn’t wake your TV. Turn it on with the remote.")
             else -> if (ctx.getSystemService(PowerManager::class.java)?.isInteractive == false) {
                 JSONObject().put("asleep", true)
-            } else if (request.body.getString("op") == "hello") {
-                JSONObject().put("ok", true)
-            } else run(request, allowed)
+            } else {
+                heard(request.id)
+                if (request.body.getString("op") == "hello") JSONObject().put("ok", true) else run(request, allowed)
+            }
         }
         if (!allowed()) return null
         return request.reply(result).toString()

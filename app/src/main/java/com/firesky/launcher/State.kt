@@ -20,7 +20,7 @@ import java.util.Locale
 import java.util.WeakHashMap
 import kotlin.math.roundToInt
 
-enum class Kind { APP, RESUME, KODI, USUAL, TITLE, PS5, HDMI, SETTINGS, ALL, WEATHER, SETUP, UPDATE }
+enum class Kind { APP, RESUME, KODI, USUAL, TITLE, PS5, HDMI, SETTINGS, ALL, WEATHER, PHONE, SETUP, UPDATE }
 
 /**
  * Anything you can select: a dock tile, a Tonight card or the weather. The hero shows its label, title and meta.
@@ -168,7 +168,12 @@ class HomeState {
     var settingsIndex by mutableIntStateOf(0)
     /** Bumped when a setting changes, so whatever shows it is drawn again. */
     var settingsTick by mutableIntStateOf(0)
+    /** The phone panel is up, over FireSky's settings or straight over Home. */
     var managingPhones by mutableStateOf(false)
+    fun openPhones() {
+        managingPhones = true
+        Phones.hub?.show()
+    }
     fun closePhones() {
         if (managingPhones) Phones.hub?.hide()
         managingPhones = false
@@ -356,6 +361,17 @@ class HomeState {
     fun wxCard(): Card? = wx?.let { w ->
         Card(WX, Kind.WEATHER, null, "Now", w.condition, "Feels ${w.feels}° · Wind ${w.wind} ${Prefs.windUnit}", SKY)
     }
+
+    /** The phone beside the weather. Only where a phone can connect: the Home button service answers it. */
+    fun phoneCard(): Card? = Phones.hub?.let { h ->
+        val n = h.paired.size
+        val title = h.using?.let { "$it connected" } ?: when (n) { 0 -> "Connect your phone"; 1 -> "1 phone paired"; else -> "$n phones paired" }
+        Card(PHONE, Kind.PHONE, null, "Phone", title,
+            if (n == 0) "Search, type and open apps from your phone" else "Press OK to add or remove a phone", SKY, on = h.using != null)
+    }
+
+    /** The corner, left to right, where the remote can go. */
+    fun corner() = listOfNotNull(phoneCard(), wxCard())
 
     /** Keep the service and its picture together, even for a title offered by two apps. */
     internal fun backdrop(c: Card): String? =
@@ -837,7 +853,8 @@ class HomeState {
      * Where Up or Down goes from the tile you're on: back to where you were in the row it goes to,
      * as on Fire TV's own home, rather than to whichever tile is nearest. The weather is over the far
      * end of a row that runs on past the screen, and the dock is shorter than the row, so the nearest
-     * was rarely the one you'd left. Null when there's nowhere to go back to and the nearest will do.
+     * was rarely the one you'd left. Up from the top row is always the weather, with the phone beside it.
+     * Null when there's nowhere to go back to and the nearest will do.
      */
     fun backTo(up: Boolean): String? {
         if (allApps) return null
@@ -846,10 +863,11 @@ class HomeState {
         val k = current ?: return null
         fun List<Card>.has(x: String?) = x != null && any { it.key == x }
         fun List<Card>.at(x: String?) = x?.takeIf { has(it) }
+        val corner = corner().lastOrNull()?.key
         return when {
-            shelf.has(k) -> { shelfAt = k; if (up) null else dock.at(dockAt) }
-            dock.has(k) -> { dockAt = k; if (up && shelf.isNotEmpty()) shelf.at(shelfAt) else null }
-            k == WX -> if (up) null else if (shelf.isNotEmpty()) shelf.at(shelfAt) else dock.at(dockAt)
+            shelf.has(k) -> { shelfAt = k; if (up) corner else dock.at(dockAt) }
+            dock.has(k) -> { dockAt = k; if (!up) null else if (shelf.isNotEmpty()) shelf.at(shelfAt) else corner }
+            k == WX || k == PHONE -> if (up) null else if (shelf.isNotEmpty()) shelf.at(shelfAt) else dock.at(dockAt)
             else -> null
         }
     }
@@ -915,7 +933,7 @@ class HomeState {
     }
 
     /** Nothing is open over the home screen. */
-    val plain get() = brief == null && !idle && !allApps && !panel && !quickGuide && detail == null && menu == null && moving == null && finishBy == null
+    val plain get() = brief == null && !idle && !allApps && !panel && !managingPhones && !quickGuide && detail == null && menu == null && moving == null && finishBy == null
 
     /** The first card: where Home and waking put you. */
     fun first(): String? = (tonight().firstOrNull() ?: dock().firstOrNull())?.key
@@ -950,6 +968,7 @@ class HomeState {
         /** The card for the music playing, whose picture is drawn for each song. */
         const val MUSIC_CARD = "t-music"
         const val WX = "wx"
+        const val PHONE = "phone"
         const val MAX_CARDS = 8
         /** Cards of the row in view before it moves along. */
         const val IN_VIEW = 5

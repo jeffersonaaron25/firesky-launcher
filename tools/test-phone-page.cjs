@@ -82,8 +82,10 @@ async function connections(page, calls) {
   await page.getByText(title, {exact:true}).waitFor();
   await change('asleep');
   await page.locator('article .primary').click();
-  await alert.getByText('Your TV is asleep. Turn it on with the remote.').waitFor();
-  await page.getByText('Reconnecting…').waitFor();
+  await alert.getByText('Your TV is asleep.').waitFor();
+  await page.getByText('Asleep', {exact:true}).waitFor();
+  assert(await page.locator('#retry').isHidden());
+  // The search that was still waiting to go out must not count as a try of its own.
   const start = calls.length;
   await page.clock.fastForward(3100);
   await page.waitForFunction(() => !connecting);
@@ -94,6 +96,26 @@ async function connections(page, calls) {
   await page.clock.fastForward(2200);
   await online();
   assert.equal(calls.filter(c => c.op === 'open').length, 1);
+  // Waking: quick checks while it starts, then the remote if it never does. Each tap asks once.
+  const wake = page.getByRole('button', {name:'Wake TV'});
+  const asked = () => calls.filter(c => c.op === 'wake').length;
+  await change('asleep');
+  await page.evaluate(() => { window.wakes = 'no'; connect(); });
+  await wake.click();
+  await alert.getByText('Waking your TV…').waitFor();
+  assert(await wake.isDisabled());
+  for (let i = 0; i < 14; i++) { await page.clock.runFor(1000); await page.waitForFunction(() => !connecting); }
+  await alert.getByText('didn’t wake. Turn it on with the remote.').waitFor();
+  assert.equal(asked(), 1);
+  await page.evaluate(() => { window.wakes = 'refused'; });
+  await wake.click();
+  await alert.getByText('didn’t wake').waitFor();
+  await page.evaluate(() => { window.wakes = 'yes'; });
+  await wake.click();
+  await online();
+  assert.equal(asked(), 3);
+  assert(await page.locator('#connection').isHidden());
+  assert.equal(await input.inputValue(), 'Keep this');
   for (const [type, message] of [['offline', "Your phone isn't connected. Join your home Wi-Fi."],
     ['cellular', 'Your phone is using mobile data. Join your home Wi-Fi.']]) {
     await change('failed', type);
@@ -143,6 +165,19 @@ async function connections(page, calls) {
   await page.getByText(title, {exact:true}).waitFor();
   assert.equal(await input.inputValue(), 'Keep this');
   assert.equal(await alert.textContent(), '');
+  // An open page says it's there every 15 seconds, so the TV can show a phone is in use. A hidden one doesn't.
+  await page.goto(site);
+  await online();
+  await page.waitForFunction(() => !connecting);
+  const hellos = async seconds => {
+    const before = calls.filter(c => c.op === 'hello').length;
+    await page.clock.runFor(seconds * 1000);
+    await page.evaluate(() => window.request({op:'settle'}));
+    return calls.filter(c => c.op === 'hello').length - before;
+  };
+  assert.equal(await hellos(31), 2);
+  await page.evaluate(() => Object.defineProperty(document, 'hidden', {configurable:true, value:true}));
+  assert.equal(await hellos(60), 0);
 }
 
 async function test(browser) {
@@ -163,6 +198,10 @@ async function test(browser) {
       const phoneWire = {send: async (_, req) => {
         window.requests++;
         const result = await window.request(req);
+        if (req.op === 'wake') {
+          if (window.wakes === 'yes') window.failure = '';
+          return window.wakes === 'refused' ? {error:'no'} : {ok:true};
+        }
         if (window.failure === 'asleep') return {asleep:true};
         if (window.failure || result.rejected) throw Error(window.failure || '403');
         return result;

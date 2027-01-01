@@ -59,7 +59,49 @@ class PickRefreshTest {
         assertEquals(8, calls.size)
     }
 
-    @Test fun sameDayRowSurvivesCacheAndWeatherChangesAndTrialShowsBothColumns() {
+    /** Waking before the network does mustn't cost the day its lookups, or count as the day's refresh. */
+    @Test fun aRefreshWithoutANetworkCostsNothingAndIsTriedAgain() {
+        Prefs.init(ctx)
+        Prefs.set(Prefs.TMDB, "fixture")
+        Taste.init(ctx)
+        Taste.forget(ctx); Picks.forget(ctx); Facts.forget(ctx)
+        val search = Facts.search
+        var asked = 0
+        try {
+            val now = System.currentTimeMillis()
+            val history = JSONArray()
+            for (n in 1..12) history.put(JSONObject().put("t", "Unmet Harbour $n").put("p", "fixture").put("at", now).put("first", now)
+                .put("max", 1.0).put("last", 1.0).put("ends", 1))
+            File(ctx.filesDir, "taste.json").writeText(history.toString())
+            Facts.search = { _, _ -> asked++; throw java.net.UnknownHostException("offline") }
+            Picks.refresh(ctx, emptyList(), setOf("fixture"), emptyMap(), emptySet())
+            assertEquals(3, asked)
+            assertEquals(70, PickLookups(ctx).remaining)
+            assertTrue(Picks.stale(ctx))
+            // TMDB answering that it has no such title is a lookup like any other, and the day is done.
+            Facts.search = { _, _ -> asked++; JSONObject("{\"results\":[]}") }
+            Picks.refresh(ctx, emptyList(), setOf("fixture"), emptyMap(), emptySet())
+            assertEquals(3 + 12, asked)
+            assertEquals(58, PickLookups(ctx).remaining)
+            assertFalse(Picks.stale(ctx))
+        } finally {
+            Facts.search = search
+            Picks.forget(ctx); Facts.forget(ctx); Taste.forget(ctx); Prefs.forget()
+            ctx.getSharedPreferences("pick-lookups", android.content.Context.MODE_PRIVATE).edit().clear().commit()
+        }
+    }
+
+    @Test fun chatShowsDontCrowdOutAnActorsOwnWork() {
+        Facts.forget(ctx)
+        val shows = Facts.discover(ctx, listOf(7), emptyList(), listOf(8)) { path, _ ->
+            if (path.startsWith("person")) JSONObject("""{"cast":[{"id":1,"popularity":900,"genre_ids":[10767]},
+                {"id":2,"popularity":800,"genre_ids":[35],"character":"Self - Guest"},{"id":3,"popularity":4,"genre_ids":[18],"character":"Mara"}]}""")
+            else JSONObject("{\"results\":[]}")
+        }
+        assertEquals(listOf("title:t3"), shows)
+    }
+
+    @Test fun theDaysRowStaysPutWhileItsWeatherPickFollowsTheSky() {
         val info = Facts.Info("title:m1", "Tin Road", 2025, listOf(Facts.Tag("director", "Miri Driftpond")),
             emptyList(), emptyList(), 0, 8.0, 250, 7.0, null, 0)
         val history = listOf(Picks.Watched(info, Taste.Verdict.LIKED, false, 0))
@@ -67,12 +109,24 @@ class PickRefreshTest {
             Picks.Cand("title:m$it", "Echo Ridge $it", "bay", "", null, info.tags, 7.9, 500,
                 skies = setOf(if (it == 3) "snow" else "night"))
         }
-        val pool = Picks.Pool(Picks.profile(history, 0), titles, 0, "snow", 18)
+        val pool = Picks.Pool(Picks.profile(history, 0), titles, 0, 18)
         val back = Picks.fromJson(Picks.toJson(pool))
-        fun row(p: Picks.Pool, sky: String, week: Int) = Picks.row(p, sky, 8, emptySet(), { true }, week)
-        val a = row(pool, "snow", 18)
-        assertTrue(a.any { it.tag == "For the snow" })
-        assertEquals(a.map { it.cand.key }, row(back, "night", 19).map { it.cand.key })
+        fun row(p: Picks.Pool, sky: String?, week: Int) = Picks.row(p, sky, 9, emptySet(), { true }, week)
+        fun List<Picks.Pick>.rest(vararg gone: String) = map { it.cand.key }.filter { it !in gone }
+        val dry = row(pool, null, 18)
+        assertTrue(dry.none { it.why.contains("outside") || it.why.contains("Stars out") })
+        val snow = row(pool, "snow", 18)
+        assertEquals("For the snow", snow[1].tag)
+        val snowy = snow[1].cand.key
+        // It stops snowing, and nothing says it still is. The week is the day's own.
+        val night = row(back, "night", 19)
+        assertEquals("For a clear night", night[1].tag)
+        assertTrue(night.none { it.tag == "For the snow" })
+        val starry = night[1].cand.key
+        assertEquals(dry.first().cand.key, snow.first().cand.key)
+        assertEquals(dry.first().cand.key, night.first().cand.key)
+        assertEquals(dry.rest(snowy, starry), snow.rest(snowy, starry))
+        assertEquals(dry.rest(snowy, starry), night.rest(snowy, starry))
         val lines = Picks.comparison(history, pool, "snow", 18)
         assertTrue(lines.isNotEmpty() && lines.all { it.contains("1.16") && it.contains("|  current") })
     }
@@ -120,6 +174,13 @@ class PickRefreshTest {
             }
             assertEquals(70, PickLookups(ctx).remaining)
             assertFalse(Picks.stale(ctx))
+            // A day Wikidata won't answer keeps the direct links already found.
+            val file = File(ctx.filesDir, "picks.json")
+            val kept = JSONObject(file.readText())
+            val linked = kept.getJSONArray("cands").getJSONObject(0).put("l", "https://example.org/title")
+            file.writeText(kept.toString())
+            Picks.drop()
+            assertEquals("https://example.org/title", refresh().cands.single { it.key == linked.getString("k") }.link)
             println("REFRESH medianUs=" + times.sorted()[4] / 1000 + " allocatedKiB=" +
                 allocations.sorted()[4] / 1024 + " poolBytes=" + File(ctx.filesDir, "picks.json").length())
         } finally {

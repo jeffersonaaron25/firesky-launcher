@@ -430,7 +430,7 @@ class MainActivity : ComponentActivity(), Actions {
     private fun snap() {
         val bg = s.live?.frame() ?: return
         Backdrop.keep(this, bg)
-        if (s.settings || s.nearIdle() || s.brief != null || s.panel || s.detail != null || s.allApps || s.menu != null || s.quickGuide) return
+        if (s.settings || s.managingPhones || s.nearIdle() || s.brief != null || s.panel || s.detail != null || s.allApps || s.menu != null || s.quickGuide) return
         val d = window.decorView
         val status = s.rects[STATUS]
         val shape = s.shape(s.focusAt)
@@ -769,6 +769,7 @@ class MainActivity : ComponentActivity(), Actions {
             Kind.SETTINGS -> if (!HomeKey.openSettings(this)) s.toast = "Couldn't open settings"
             Kind.ALL -> s.allApps = true
             Kind.WEATHER -> s.panel = true
+            Kind.PHONE -> s.openPhones()
             Kind.SETUP -> s.guide = true
             Kind.UPDATE -> update()
         }

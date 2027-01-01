@@ -106,9 +106,6 @@ internal object Ranking {
         if ("series" !in less) shown.filter { it.c.partSeen > 0 }.sortedBy { it.c.part }.forEach {
             add(it, Pick(it.c, "Unfinished business", Picks.partWhy(it.c), "series", "Next in a series"))
         }
-        val weather = if (sky == null || "sky:$sky" in less) null else shown.firstOrNull {
-            (if (sky == "rain") "storm" else sky) in it.c.skies && it.score > -.5f && it.c.key !in used
-        }
         // Remove this reason for offering a title, never the title itself. It can
         // still qualify for the weather, a series, or the daily feed.
         val ranked = shown.filter { m ->
@@ -116,9 +113,9 @@ internal object Ranking {
         }
         val floor = ranked.take(6).lastOrNull()?.score
         val wild = if (floor == null || "wild" in less) null else shown.filter { x ->
-            x !== weather && x.c.key !in used && x.c.vote >= 7.3 && x.c.votes >= 500 &&
+            x.c.key !in used && x.c.vote >= 7.3 && x.c.votes >= 500 &&
                 x.score < floor * .6f && x.reason?.tag?.id?.startsWith("p:") == true &&
-                x.reason.w >= .8f
+                x.reason.tag.id !in less && x.reason.w >= .8f
         }.minByOrNull { (it.c.key + week).hashCode() }
         fun next() {
             if (out.size >= room) return
@@ -128,7 +125,7 @@ internal object Ranking {
             var value = -1f
             for (m in ranked) {
                 if (m.score < value) break
-                if (m === weather || m === wild || m.c.key in used) continue
+                if (m === wild || m.c.key in used) continue
                 // Prefer variety within a small band of peers without dropping strong
                 // matches out of a row just because they share a subject.
                 if (++considered > 5 - out.size % 5) break
@@ -137,12 +134,8 @@ internal object Ranking {
             }
             best?.let { add(it, reason(it, explained, out.lastOrNull()?.reasonId, less)) }
         }
+        val front = out.size
         next()
-        if (weather != null && sky != null) {
-            val extra = weather.reason?.takeIf { it.tag.role != "genre" && it.tag.id !in less }?.let { ". " + Picks.say(it) }.orEmpty()
-            val tag = Picks.SKY_TAG.getValue(sky)
-            add(weather, Pick(weather.c, tag, Picks.SKY_WHY.getValue(sky) + extra, "sky:$sky", tag))
-        }
         next()
         if (wild != null) add(wild, Pick(wild.c, "Wild card", "Far from your usual. " + Picks.say(wild.reason!!),
             "wild", "Wild cards"))
@@ -151,6 +144,17 @@ internal object Ranking {
             next()
             if (out.size == prior) break
         }
-        return out
+        // Last, and put in after the first pick: its reason is the sky outside right now, so it changes
+        // with the weather while every other card stays where it was.
+        val weather = if (sky == null || "sky:$sky" in less) null else shown.firstOrNull { m ->
+            (if (sky == "rain") "storm" else sky) in m.c.skies && m.score > -.5f && out.take(front + 1).none { it.cand.key == m.c.key }
+        }
+        if (weather != null && sky != null) {
+            val extra = weather.reason?.takeIf { it.tag.role != "genre" && it.tag.id !in less }?.let { ". " + Picks.say(it) }.orEmpty()
+            val tag = Picks.SKY_TAG.getValue(sky)
+            out.removeAll { it.cand.key == weather.c.key }
+            out.add(minOf(front + 1, out.size), Pick(weather.c, tag, Picks.SKY_WHY.getValue(sky) + extra, "sky:$sky", tag))
+        }
+        return out.take(room)
     }
 }

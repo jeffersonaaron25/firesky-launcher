@@ -46,6 +46,16 @@ class RankingTest {
         assertTrue(Picks.score(cand(9, tags, votes = 2000), emptyList()) > Picks.score(cand(8, tags, votes = 3), emptyList()))
     }
 
+    @Test fun lessOfSomeoneCoversTheWildCardToo() {
+        val other = Facts.Tag("director", "Una Saltmarsh")
+        val profile = Picks.profile(listOf(watched(1, Verdict.LIKED)), 0).toMutableMap()
+        profile[other.id] = Picks.Weight(other.id, other.name, other.role, .9f, mutableListOf(Picks.From("Low Tide", "director", "", true)))
+        val all = (1..6).map { cand(it, tags) } + cand(7, listOf(other), votes = 900)
+        fun wild(less: Set<String>) = Picks.row(Picks.Pool(profile, all, 0), null, 8, emptySet(), { true }, 42, less).filter { it.tag == "Wild card" }
+        assertEquals(listOf("title:m7"), wild(emptySet()).map { it.cand.key })
+        assertTrue(wild(setOf(other.id)).isEmpty())
+    }
+
     @Test fun peersAlternateWhenPossibleWithoutDroppingTheOnlyAvailableService() {
         val other = Facts.Tag("actor", "Wim Ashblue")
         val profile = Picks.profile(listOf(watched(1, Verdict.LIKED)), 0).toMutableMap()
@@ -68,12 +78,16 @@ class RankingTest {
         Taste.step(early, Taste.directProgress(pkg, length / 8, length)!!, null, null, start)
         assertEquals(Verdict.WATCHING, Taste.verdict(early, start + 1))
         assertEquals(Verdict.LEFT, Taste.verdict(early, start + Taste.LEFT_MS + 1))
-        for (series in listOf(true, false)) {
-            val s = seen(series)
-            val duration = if (series) length / 2 else length
-            Taste.step(s, Taste.directProgress(pkg, duration * 9 / 10, duration)!!, null, null, start)
-            assertEquals(Verdict.FINISHED, Taste.verdict(s, start + 1))
+        val film = seen(false)
+        Taste.step(film, Taste.directProgress(pkg, length * 9 / 10, length)!!, null, null, start)
+        assertEquals(Verdict.FINISHED, Taste.verdict(film, start + 1))
+        // One episode to the end isn't a show watched: it takes a few to say it's liked.
+        val show = seen(true)
+        for (day in 0..2) {
+            assertEquals(Verdict.WATCHING, Taste.verdict(show, start + day * 86_400_000L))
+            Taste.step(show, Taste.directProgress(pkg, length * 9 / 20, length / 2)!!, null, null, start + day * 86_400_000L)
         }
+        assertEquals(Verdict.FINISHED, Taste.verdict(show, start + 3 * 86_400_000L))
         assertNull(Taste.directProgress("unknown", length, length))
         assertNull(Taste.directProgress(pkg, 5, 10))
         assertNull(Taste.directProgress(pkg, -1, length))

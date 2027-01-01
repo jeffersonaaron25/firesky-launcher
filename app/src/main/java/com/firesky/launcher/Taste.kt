@@ -70,7 +70,7 @@ object Taste {
         val stale = now - s.lastAt > LEFT_MS
         return if (s.series) when {
             s.episodes.size >= 10 -> Verdict.TWICE
-            s.episodes.size >= 3 || s.max >= END -> Verdict.FINISHED
+            s.episodes.size >= 3 -> Verdict.FINISHED
             s.episodes.size <= 1 && s.max < .5f && stale -> Verdict.LEFT
             else -> Verdict.WATCHING
         } else when {

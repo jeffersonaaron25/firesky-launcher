@@ -8,12 +8,12 @@ let fromIcon = standalone;
 const tab = Math.random().toString(36).slice(2);
 
 let retryTimer, addressTimer, noAnswerSince, problem;
-let attempts = 0, connecting = false, removed = false;
+let attempts = 0, connecting = false, removed = false, waking = 0;
 function connected() {
   clearTimeout(retryTimer);
   clearTimeout(addressTimer);
   noAnswerSince = problem = null;
-  attempts = 0;
+  attempts = waking = 0;
   $('status').classList.add('online');
   if ($('status').textContent !== 'Connected') $('status').textContent = 'Connected';
   $('connection').hidden = true;
@@ -30,7 +30,7 @@ async function rpc(body, signal) {
     const result = await phoneWire.send(key, body, controller.signal);
     if (signal?.aborted || key !== credential || removed) throw Error('cancelled');
     if (result.asleep && body.op !== 'hello') throw Error('asleep');
-    if (!result.asleep) connected();
+    if (!result.asleep && body.op !== 'wake') connected();
     return result;
   } catch (e) {
     if (key !== credential) throw Error('cancelled');
@@ -48,7 +48,8 @@ function showProblem() {
   const message = document.createDocumentFragment();
   const say = line => message.append(text('p', line));
   if (removed) say("This phone is no longer connected. Scan a new code on your TV.");
-  else if (problem === 'asleep') say('Your TV is asleep. Turn it on with the remote.');
+  else if (problem === 'asleep') say(!waking ? 'Your TV is asleep.' : Date.now() - waking < 12000 ? 'Waking your TV…' :
+    'Your TV didn’t wake. Turn it on with the remote.');
   else if (problem === '429') say('Too many attempts. Wait a minute and try again.');
   else if (navigator.connection?.type === 'cellular') say('Your phone is using mobile data. Join your home Wi-Fi.');
   else if (!navigator.onLine) say("Your phone isn't connected. Join your home Wi-Fi.");
@@ -70,9 +71,12 @@ function showProblem() {
   if (box.textContent !== message.textContent) box.replaceChildren(message);
   $('connection').hidden = false;
   $('status').classList.remove('online');
-  const status = removed ? 'Pair again' : 'Reconnecting…';
+  const asleep = problem === 'asleep' && !removed;
+  const status = removed ? 'Pair again' : asleep && !waking ? 'Asleep' : 'Reconnecting…';
   if ($('status').textContent !== status) $('status').textContent = status;
-  $('retry').hidden = removed;
+  $('wake').hidden = !asleep;
+  $('wake').disabled = asleep && waking > 0 && Date.now() - waking < 12000;
+  $('retry').hidden = removed || asleep;
   if (wasHidden) $('connection').scrollIntoView({block:'nearest'});
 }
 
@@ -80,6 +84,9 @@ function unreachable(error) {
   if (error.message === 'cancelled' || removed) return;
   problem = error.message;
   clearTimeout(retryTimer);
+  // A search still waiting to go out would only find the same. It's asked again once the TV answers.
+  clearTimeout(debounce);
+  request?.abort();
   $('info').close();
   $('welcome').hidden = true;
   $('shortcuts').hidden = true;
@@ -89,8 +96,6 @@ function unreachable(error) {
     removed = true;
     credential = null;
     invitation = '';
-    request?.abort();
-    clearTimeout(debounce);
     forgetAddress();
     offerHelper();
     query.disabled = true;
@@ -103,7 +108,7 @@ function unreachable(error) {
   } else noAnswerSince ??= Date.now();
   showProblem();
   if (!document.hidden && !removed) {
-    const seconds = problem === '429' ? 60 : [3, 5, 8, 15, 30][Math.min(4, attempts++)];
+    const seconds = problem === '429' ? 60 : waking && Date.now() - waking < 12000 ? 1 : [3, 5, 8, 15, 30][Math.min(4, attempts++)];
     retryTimer = setTimeout(connect, seconds * 1000);
   }
 }
@@ -494,4 +499,18 @@ window.addEventListener('storage', event => {
   if (removed && event.key === 'firesky-phone' && validCode(event.newValue)) replacePairing(event.newValue);
 });
 $('retry').onclick = connect;
+$('wake').onclick = async () => {
+  waking = Date.now();
+  showProblem();
+  try {
+    const answer = await rpc({op:'wake'});
+    if (answer.error) { waking = 1; showProblem(); }
+    else { clearTimeout(retryTimer); connect(); }
+  } catch (error) { unreachable(error); }
+};
+// Lets the TV show that a phone is in use. It changes nothing here: a real request says if something's wrong.
+setInterval(async () => {
+  if (document.hidden || !credential || problem || connecting) return;
+  try { await rpc({op:'hello'}); } catch (error) { if (error.message === '403') unreachable(error); }
+}, 15000);
 connect();

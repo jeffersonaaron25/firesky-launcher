@@ -70,7 +70,7 @@ object Picks {
     /** Something titles share, and how much it counts for or against. */
     class Weight(val id: String, val name: String, val role: String, var w: Float, val from: MutableList<From>)
 
-    class Pool(val profile: Map<String, Weight>, val cands: List<Cand>, val at: Long, val daySky: String? = null, val dayWeek: Int = 0) {
+    class Pool(val profile: Map<String, Weight>, val cands: List<Cand>, val at: Long, val dayWeek: Int = 0) {
         val empty get() = profile.isEmpty() || cands.isEmpty()
         // Constructed on the refresh/cache worker. Home only filters this ordered list.
         internal val ranked = Ranking.prepare(profile, cands)
@@ -218,7 +218,7 @@ object Picks {
 
     fun row(pool: Pool, sky: String?, room: Int, hidden: Set<String>, ok: (Cand) -> Boolean, week: Int,
             less: Set<String> = emptySet()) =
-        Ranking.row(pool.ranked, (pool.daySky ?: sky)?.takeUnless { it == "none" }, room, hidden, ok,
+        Ranking.row(pool.ranked, sky, room, hidden, ok,
             pool.dayWeek.takeIf { it != 0 } ?: week, less)
 
     /** Compare on the same candidates. Only the explicit adb trial may print title names. */
@@ -279,6 +279,8 @@ object Picks {
             val tmp = File(file(ctx).path + ".part")
             tmp.writeText(toJson(pool).toString())
             tmp.renameTo(file(ctx))
+            // Made without TMDB, from what's kept: good enough to show, and made again next time.
+            if (budget.offline) invalidate(ctx)
         }
         trial = pretend != null
         held = pool
@@ -298,7 +300,7 @@ object Picks {
         var asks = MATCHES
         for (s in seen) if (s.key.isNullOrEmpty()) {
             val kind = if (s.series) true else if (s.pkg == "com.netflix.ninja") null else false
-            val k = Facts.known(ctx, s.title, kind) ?: (if (asks-- > 0 && budget.take()) Facts.match(ctx, s.title, kind) else null)
+            val k = Facts.known(ctx, s.title, kind) ?: (if (asks-- > 0) budget.ask { Facts.match(ctx, s.title, kind, it) } else null)
             if (k.isNullOrEmpty()) continue
             s.key = k
             if (pretend == null) Taste.found(ctx, s, k)
@@ -306,7 +308,7 @@ object Picks {
         // What each is, as kept, and asked for again once it's two weeks old, a few dozen a day.
         var facts = WATCHED_FACTS
         fun about(k: String) = Facts.cached(ctx, k)?.takeIf { now - it.at < 14 * 86_400_000L }
-            ?: (if (facts-- > 0 && budget.take()) Facts.get(ctx, k) else Facts.cached(ctx, k))
+            ?: (if (facts-- > 0) budget.ask { Facts.get(ctx, k, it) } else null) ?: Facts.cached(ctx, k)
         val watched = seen.mapNotNull { s ->
             val v = Taste.verdict(s, now)
             s.key?.takeIf { it.isNotEmpty() }?.let(::about)?.let { Watched(it, v, s.series || !it.movie, s.lastAt) }
@@ -357,7 +359,7 @@ object Picks {
         val cands = ArrayList<Cand>()
         for (k in wanted) {
             val info = Facts.cached(ctx, k)?.takeIf { now - it.at < 14 * 86_400_000L }
-                ?: (if (budget.take()) Facts.get(ctx, k) else Facts.cached(ctx, k)) ?: continue
+                ?: budget.ask { Facts.get(ctx, k, it) } ?: Facts.cached(ctx, k) ?: continue
             // From a series of films, only where you'd start it or the next you haven't seen.
             if (info.movie && info.collection > 0 && !inOrder(k, Facts.collection(ctx, info.collection), parts.keys)) continue
             // Another film by the name of one you've seen reads as that one again.
@@ -375,10 +377,12 @@ object Picks {
             )
         }
         // Direct links into the apps, for the ones likely to be shown.
-        val pool0 = Pool(profile, cands, now, sky ?: "none", week)
+        val pool0 = Pool(profile, cands, now, week)
         val likely = row(pool0, null, 16, hidden, { true }, 0).map { it.cand } + cands.filter { it.skies.isNotEmpty() }.take(6)
-        val links = runCatching { Tmdb.linksFor(likely.filter { it.link == null }.distinctBy { it.key }.map { it.item() }) }.getOrDefault(emptyMap())
-        val pool = if (links.isEmpty()) pool0 else Pool(profile, cands.map { c -> links[c.key]?.let { l -> Cand(c.key, c.title, c.pkg, c.backdrop, l, c.tags, c.vote, c.votes, c.feed, c.partSeen, c.partOf, c.part, c.firstSeen, c.skies, c.recFrom) } ?: c }, now, sky ?: "none", week)
+        val before = cached(ctx)?.cands.orEmpty().filter { it.link != null }.associate { it.pkg + it.key to it.link!! }
+        val links = cands.mapNotNull { c -> before[c.pkg + c.key]?.let { c.key to it } }.toMap() +
+            runCatching { Tmdb.linksFor(likely.filter { it.link == null }.distinctBy { it.key }.map { it.item() }) }.getOrDefault(emptyMap())
+        val pool = if (links.isEmpty()) pool0 else Pool(profile, cands.map { c -> (c.link ?: links[c.key])?.let { l -> Cand(c.key, c.title, c.pkg, c.backdrop, l, c.tags, c.vote, c.votes, c.feed, c.partSeen, c.partOf, c.part, c.firstSeen, c.skies, c.recFrom) } ?: c }, now, week)
         if (pretend != null) comparison(watched, pool, sky, week)
             .ifEmpty { listOf("PICKS 1.16 — | current — (no eligible titles)") }.forEach { Log.i(TAG, it) }
         return pool
@@ -389,7 +393,7 @@ object Picks {
     private fun tagsJson(l: List<Facts.Tag>) = JSONArray().apply { l.forEach { put(JSONArray().put(it.role).put(it.name).put(it.tmdbId)) } }
     private fun tagsOf(a: JSONArray?) = List(a?.length() ?: 0) { a!!.getJSONArray(it).let { t -> Facts.Tag(t.getString(0), t.getString(1), t.optInt(2)) } }
 
-    internal fun toJson(p: Pool) = JSONObject().put("v", VERSION).put("at", p.at).put("sky", p.daySky).put("week", p.dayWeek)
+    internal fun toJson(p: Pool) = JSONObject().put("v", VERSION).put("at", p.at).put("week", p.dayWeek)
         .put("profile", JSONArray().apply {
             p.profile.values.forEach { w ->
                 put(JSONObject().put("id", w.id).put("n", w.name).put("r", w.role).put("w", w.w.toDouble())
@@ -423,6 +427,6 @@ object Picks {
                 c.optInt("ps"), c.optInt("po"), c.optInt("pt"), c.optString("fs"), List(s?.length() ?: 0) { i -> s!!.getString(i) }.toSet(),
                 c.optJSONArray("rf")?.let { a -> List(a.length()) { i -> a.getString(i) } }.orEmpty())
         }
-        return Pool(profile, cands, o.optLong("at"), o.optString("sky").ifBlank { null }, o.optInt("week"))
+        return Pool(profile, cands, o.optLong("at"), o.optInt("week"))
     }
 }

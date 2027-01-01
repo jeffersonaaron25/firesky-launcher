@@ -93,6 +93,9 @@ internal class PhoneLibrary(
             .put("more", keys.size > (current + 1) * size)
     }
 
+    /** The bookmark the last Not interested took away, for its Undo. */
+    private var shelved: SavedTitle? = null
+
     fun change(op: String, title: PhoneTitle?, s: HomeState): JSONObject {
         if (title != null && title.reasonId.isNotEmpty() && (op == "less" || op == "restore")) {
             s.fromPhone { s.setReason(title.reasonId, title.subject, op == "less") }
@@ -106,7 +109,9 @@ internal class PhoneLibrary(
                 title.backdrop, title.minutes, Passed.today()))
             "remove" -> s.unsave(key)
             "hide", "undo" -> {
+                if (op == "hide") shelved = s.saved[key]
                 s.setHidden(key, title.title, op == "hide")
+                if (op == "undo") shelved?.takeIf { it.key == key }?.let { s.saveTitle(it); shelved = null }
                 s.relearn()
             }
             "like", "dislike", "unrate" -> {

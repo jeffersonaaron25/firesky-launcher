@@ -72,6 +72,7 @@ article.preference { align-items:center }
 #later { background:none; color:var(--muted) }
 #connection p, #connection li { color:var(--ink); margin:0 0 .6rem }
 #connection ul { padding-left:1.2rem }
+#connection p:last-child { margin-bottom:.9rem }
 #feedback button { color:var(--accent); margin-left:.5rem }
 #feedback:has(button) { padding:.45rem .8rem }
 #shortcuts { margin-top:1rem; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.4rem }

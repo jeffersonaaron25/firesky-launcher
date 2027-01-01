@@ -124,10 +124,7 @@ fun settingRows(s: HomeState, act: Actions): List<SettingRow> {
         ),
         SettingRow(
             "Phone", when (val n = Phones.hub?.paired?.size ?: 0) { 0 -> "Off"; 1 -> "1 phone"; else -> "$n phones" },
-            "Scan a code to search, open apps and manage picks on this TV. Only pair phones you trust.", run = {
-                s.managingPhones = true
-                Phones.hub?.show()
-            },
+            "Scan a code to search, open apps and manage picks on this TV. Only pair phones you trust.", run = s::openPhones,
         ),
         SettingRow(
             "New and Trending", if (Tmdb.on) "On" else "Off",
@@ -230,7 +227,7 @@ fun SettingsScreen(s: HomeState, act: Actions) {
             }
         }
     }
-    if (s.settings && s.managingPhones) PhonePanel()
+    if (s.managingPhones) PhonePanel()
     QrPage(
         s.phoneUrl != null, "New and Trending",
         if (s.phoneUrl.isNullOrEmpty()) listOf("FireSky couldn't open the page.", "Is the TV connected to your home network?")
