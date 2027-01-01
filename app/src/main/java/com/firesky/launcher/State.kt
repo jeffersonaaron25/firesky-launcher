@@ -508,7 +508,7 @@ class HomeState {
         val chosen = pool?.let { p -> Picks.row(p, sky(), room, skip, { it.pkg !in hiddenApps && app(it.pkg) != null && hasArt(it.key) }, week(), less.keys) }.orEmpty()
         val picked = chosen.map { p ->
             val a = app(p.cand.pkg)!!
-            Card("t-${p.cand.key}", Kind.TITLE, p.cand.pkg, p.tag, p.cand.title, "", hues["t-${p.cand.key}"] ?: a.hue, hideId = p.cand.key, link = p.cand.link, why = p.why,
+            Card("t-${p.cand.key}", Kind.TITLE, p.cand.pkg, p.tag, p.cand.title, "", hues["t-${p.cand.key}"] ?: a.hue, hideId = p.cand.key, link = p.cand.link ?: Links.to(p.cand.pkg, p.cand.key), why = p.why,
                 reasonId = p.reasonId, subject = p.subject)
         }
         val taken = chosen.mapTo(HashSet()) { it.cand.key }
@@ -521,7 +521,7 @@ class HomeState {
         }
         val suggestions = picked + feed.map { t ->
             val a = app(t.pkg)!!
-            Card("t-${t.key}", Kind.TITLE, t.pkg, if (t.isNew) "New" else "Trending", t.title, "", hues["t-${t.key}"] ?: a.hue, hideId = t.key, link = t.link,
+            Card("t-${t.key}", Kind.TITLE, t.pkg, if (t.isNew) "New" else "Trending", t.title, "", hues["t-${t.key}"] ?: a.hue, hideId = t.key, link = t.link ?: Links.to(t.pkg, t.key),
                 reasonId = if (t.isNew) "new" else "trending", subject = if (t.isNew) "New releases" else "Trending titles")
         }
         if (bookmarks.isEmpty()) return mine + suggestions

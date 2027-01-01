@@ -174,13 +174,6 @@ class PickRefreshTest {
             }
             assertEquals(70, PickLookups(ctx).remaining)
             assertFalse(Picks.stale(ctx))
-            // A day Wikidata won't answer keeps the direct links already found.
-            val file = File(ctx.filesDir, "picks.json")
-            val kept = JSONObject(file.readText())
-            val linked = kept.getJSONArray("cands").getJSONObject(0).put("l", "https://example.org/title")
-            file.writeText(kept.toString())
-            Picks.drop()
-            assertEquals("https://example.org/title", refresh().cands.single { it.key == linked.getString("k") }.link)
             println("REFRESH medianUs=" + times.sorted()[4] / 1000 + " allocatedKiB=" +
                 allocations.sorted()[4] / 1024 + " poolBytes=" + File(ctx.filesDir, "picks.json").length())
         } finally {

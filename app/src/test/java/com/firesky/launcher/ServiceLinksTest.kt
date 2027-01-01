@@ -48,4 +48,49 @@ class ServiceLinksTest {
         assertNull(links[paramount + "title:m9"])
         assertNull(links["com.netflix.ninja" + "title:t10"])
     }
+
+    /** Wikidata's "no" comes as a plain answer with an error inside, and must not read as "has no link". */
+    @Test fun answersAreKeptAndARefusalIsAskedAgainWithoutForgettingWhatWasFound() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        Links.init(ctx)
+        Links.forget()
+        val netflix = "com.netflix.ninja"
+        fun film(id: Int) = Tmdb.Item(id, true, "Frost $id", false, netflix, "", 1.0, null)
+        fun ids(url: String) = Regex("P4947(?:=|%3D)(\\d+)").findAll(url).map { it.groupValues[1].toInt() }.toList()
+        val asked = mutableListOf<Int>()
+        var refusing = true
+        var found = emptyList<Int>()
+        fun answer(url: String): JSONObject {
+            if ("list=search" in url) {
+                found = ids(url); asked += found
+                if (refusing) return JSONObject("""{"error":{"code":"ratelimited","info":"wait"}}""")
+                return JSONObject().put("query", JSONObject().put("search", JSONArray(found.map { JSONObject().put("title", "Q$it") })))
+            }
+            fun claim(v: String) = JSONArray().put(JSONObject().put("mainsnak", JSONObject().put("datavalue", JSONObject().put("value", v))))
+            return JSONObject().put("entities", JSONObject().apply {
+                for (id in found) put("Q$id", JSONObject().put("claims", JSONObject().put("P4947", claim("$id")).apply { if (id % 2 == 1) put("P1874", claim("80$id")) }))
+            })
+        }
+        try {
+            assertTrue(Tmdb.serviceLinks(listOf(film(1), film(2)), request = ::answer).isEmpty())
+            assertTrue(Tmdb.owing)
+            assertNull(Links.known(netflix + "title:m1"))
+            refusing = false
+            val got = Tmdb.serviceLinks(listOf(film(1), film(2)), request = ::answer)
+            assertEquals(mapOf(netflix + "title:m1" to "https://www.netflix.com/title/801"), got)
+            asked.clear()
+            // Another day's list: only the new title is asked about, by Home and by a phone alike.
+            assertEquals(2, Tmdb.serviceLinks(listOf(film(1), film(2), film(3)), request = ::answer).size)
+            assertEquals(listOf(3), asked)
+            assertEquals("https://www.netflix.com/title/803", Links.to(netflix, "title:m3"))
+            assertNull(Links.to(netflix, "title:m2"))
+            assertEquals(1, Tmdb.serviceLinks(listOf(film(1)), quick = true, request = ::answer).size)
+            assertEquals(listOf(3), asked)
+            // One with no link is asked about again in a week, and a found one isn't.
+            ctx.getSharedPreferences("links", 0).edit().putString(netflix + "title:m2", "${System.currentTimeMillis() / 86_400_000L - 8}|")
+                .putString(netflix + "title:m1", "${System.currentTimeMillis() / 86_400_000L - 8}|https://www.netflix.com/title/801").commit()
+            Tmdb.serviceLinks(listOf(film(1), film(2)), request = ::answer)
+            assertEquals(listOf(3, 2), asked)
+        } finally { Links.forget() }
+    }
 }

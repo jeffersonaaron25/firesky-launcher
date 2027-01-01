@@ -379,10 +379,8 @@ object Picks {
         // Direct links into the apps, for the ones likely to be shown.
         val pool0 = Pool(profile, cands, now, week)
         val likely = row(pool0, null, 16, hidden, { true }, 0).map { it.cand } + cands.filter { it.skies.isNotEmpty() }.take(6)
-        val before = cached(ctx)?.cands.orEmpty().filter { it.link != null }.associate { it.pkg + it.key to it.link!! }
-        val links = cands.mapNotNull { c -> before[c.pkg + c.key]?.let { c.key to it } }.toMap() +
-            runCatching { Tmdb.linksFor(likely.filter { it.link == null }.distinctBy { it.key }.map { it.item() }) }.getOrDefault(emptyMap())
-        val pool = if (links.isEmpty()) pool0 else Pool(profile, cands.map { c -> (c.link ?: links[c.key])?.let { l -> Cand(c.key, c.title, c.pkg, c.backdrop, l, c.tags, c.vote, c.votes, c.feed, c.partSeen, c.partOf, c.part, c.firstSeen, c.skies, c.recFrom) } ?: c }, now, week)
+        val links = runCatching { Tmdb.linksFor(likely.filter { it.link == null }.distinctBy { it.key }.map { it.item() }) }.getOrDefault(emptyMap())
+        val pool = if (links.isEmpty()) pool0 else Pool(profile, cands.map { c -> links[c.key]?.let { l -> Cand(c.key, c.title, c.pkg, c.backdrop, l, c.tags, c.vote, c.votes, c.feed, c.partSeen, c.partOf, c.part, c.firstSeen, c.skies, c.recFrom) } ?: c }, now, week)
         if (pretend != null) comparison(watched, pool, sky, week)
             .ifEmpty { listOf("PICKS 1.16 — | current — (no eligible titles)") }.forEach { Log.i(TAG, it) }
         return pool

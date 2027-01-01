@@ -318,7 +318,7 @@ On wake, FireSky steps aside when Fire OS identifies an HDMI or casting wake, or
 
 The sky is computed on the TV from published formulas (Meeus for the sun and moon, JPL orbital elements for the planets, SGP4 for the space station) and rendered with OpenGL ES. The unit tests check it against [Astronomy Engine](https://github.com/cosinekitty/astronomy) and [satellite.js](https://github.com/shashwatak/satellite-js).
 
-The daily picks refresh shares a limit of 70 uncached title searches and detail requests across restarts and feedback. Without a network it stops after three tries, which don't count, and starts again next time. Discover results and TV credits are cached for a week. Film discovery supports people and themes. Show discovery supports themes, so FireSky checks the TV credits of the strongest matches against regional availability. Wikidata requests group titles from all services together.
+The daily picks refresh shares a limit of 70 uncached title searches and detail requests across restarts and feedback. Without a network it stops after three tries, which don't count, and starts again next time. Discover results and TV credits are cached for a week. Film discovery supports people and themes. Show discovery supports themes, so FireSky checks the TV credits of the strongest matches against regional availability. Wikidata requests group titles from all services together. The links it gives are kept on the TV, so only titles new to FireSky are asked about.
 
 Built with Kotlin and Jetpack Compose.
 

@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity(), Actions {
     private var opened = false
     private var away = false
     private var titlesJob: Job? = null
+    private var linksJob: Job? = null
     private var relearnJob: Job? = null
     private var watchArtJob: Job? = null
     private var appsJob: Job? = null
@@ -620,6 +621,8 @@ class MainActivity : ComponentActivity(), Actions {
                 s.saved.keys.take(HomeState.MAX_CARDS).forEach { listed += "t-$it" }
                 s.thumbs.keys.filter { it.startsWith("t-title:") && it !in listed }.forEach { s.thumbs.remove(it); s.hues.remove(it) }
             }
+            // Wikidata turned some titles down. In a minute it answers again, and the cards find their links.
+            if (Tmdb.owing && linksJob?.isActive != true) linksJob = lifecycleScope.launch(Dispatchers.IO) { delay(LINKS_AFTER_MS); Tmdb.askAgain() }
             val title = s.kodi?.title ?: return@launch
             val art = Tmdb.find(ctx, title)?.let { Tmdb.art(ctx, it) }?.let(Tmdb::card) ?: return@launch
             withContext(Dispatchers.Main) { s.hues["t-kodi"] = Color(art.accent); s.thumbs["t-kodi"] = art.thumb }
@@ -839,6 +842,7 @@ class MainActivity : ComponentActivity(), Actions {
         const val SETTLE_FRAMES = 6
         /** How long after the last thing you said about a title the picks are learned again. */
         const val RELEARN_AFTER_MS = 20_000L
+        private const val LINKS_AFTER_MS = 65_000L
         /** Seconds before asking for the weather again, after each try in a row that got nothing. */
         val RETRY_S = longArrayOf(3, 3, 5, 5, 10, 10, 20, 30)
     }

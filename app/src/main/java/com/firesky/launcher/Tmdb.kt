@@ -91,6 +91,7 @@ object Tmdb {
 
     /** Said without the address, which has the TMDB key in it. */
     private class Refused(code: Int) : java.io.IOException("HTTP $code")
+    private class Declined(code: String) : java.io.IOException(code.filter { it.isLetterOrDigit() || it in "-_" }.take(60))
 
     /** No answer came at all: no network, rather than TMDB saying no. */
     internal fun unreached(e: Throwable) = e is java.io.IOException && e !is Refused
@@ -132,26 +133,33 @@ object Tmdb {
             .distinctBy { it.pkg + it.key }
         val out = HashMap<String, String>()
         val pending = ask.filter { i ->
-            val key = i.pkg + i.key
-            val known = if (quick) memo[key] else null
-            if (known != null) out[key] = known
+            val known = Links.known(i.pkg + i.key)
+            if (known != null) out[i.pkg + i.key] = known
             known == null
         }
         for (batch in pending.groupBy { it.key }.values.chunked(50)) {
             val group = batch.flatten()
             runCatching { links(group, request) }.onSuccess { found ->
                 out += found
-                group.forEach { memo.put(it.pkg + it.key, found[it.pkg + it.key].orEmpty()) }
-            }.onFailure { Log.w(TAG, "no links: ${(it as? Refused)?.message ?: it.javaClass.simpleName}") }
+                Links.keep(group.associate { (it.pkg + it.key) to found[it.pkg + it.key].orEmpty() })
+            }.onFailure {
+                if (!quick) owed = owed + group
+                Log.w(TAG, "no links: ${if (it is Refused || it is Declined) it.message else it.javaClass.simpleName}")
+            }
         }
         return out.filterValues { it.isNotEmpty() }
     }
 
-    /**
-     * What Wikidata has said lately, "" for no link. It turns away an address that asks too often, and
-     * someone typing asks about the same titles over and over; Home needs its own links from it too.
-     */
-    private val memo = android.util.LruCache<String, String>(500)
+    /** Titles Wikidata wouldn't say anything about just now. */
+    @Volatile private var owed = emptyList<Item>()
+    val owing get() = owed.isNotEmpty()
+
+    /** Asks about them again. What's found is kept in [Links], where the cards look. */
+    fun askAgain() {
+        val items = owed
+        owed = emptyList()
+        serviceLinks(items)
+    }
 
     internal fun api(path: String, vararg q: Pair<String, String>, quick: Boolean = false): JSONObject {
         val query = (q.toList() + ("api_key" to Prefs.tmdbKey))
@@ -182,11 +190,13 @@ object Tmdb {
         if (items.isEmpty()) return emptyMap()
         val wiki = "https://www.wikidata.org/w/api.php?format=json&action="
         val search = items.distinctBy { it.key }.joinToString("|") { "${if (it.movie) "P4947" else "P4983"}=${it.id}" }
-        val hits = request("${wiki}query&list=search&srlimit=50&srsearch=${URLEncoder.encode("haswbstatement:$search", "UTF-8")}")
+        // Wikidata turns a request down with a plain 200 and an error inside.
+        fun ask(url: String) = request(url).also { o -> o.optJSONObject("error")?.let { throw Declined(it.optString("code")) } }
+        val hits = ask("${wiki}query&list=search&srlimit=50&srsearch=${URLEncoder.encode("haswbstatement:$search", "UTF-8")}")
             .getJSONObject("query").getJSONArray("search")
         if (hits.length() == 0) return emptyMap()
         val ids = List(hits.length()) { hits.getJSONObject(it).getString("title") }.joinToString("|")
-        val ents = request("${wiki}wbgetentities&props=claims&ids=${URLEncoder.encode(ids, "UTF-8")}").getJSONObject("entities")
+        val ents = ask("${wiki}wbgetentities&props=claims&ids=${URLEncoder.encode(ids, "UTF-8")}").getJSONObject("entities")
         val out = HashMap<String, String>()
         for (q in ents.keys()) {
             val c = ents.getJSONObject(q).optJSONObject("claims") ?: continue
@@ -230,7 +240,7 @@ object Tmdb {
     fun stale(ctx: Context) = Passed.today(cacheFile(ctx).lastModified()) != Passed.today()
 
     /** Drops what's kept, after the key or the country changes. */
-    fun forget(ctx: Context) { held = null; cacheFile(ctx).delete() }
+    fun forget(ctx: Context) { held = null; cacheFile(ctx).delete(); Links.forget() }
 
     /** Fetches today's titles. One service failing doesn't lose the others. */
     fun refresh(ctx: Context, installed: Set<String>): List<Item>? {
