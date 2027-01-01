@@ -156,9 +156,10 @@ object Taste {
         val changed = synchronized(this) {
             val m = load(c)
             val id = "${if (series) "t" else "m"}|${Facts.norm(title)}"
+            val fresh = id !in m
             val s = m.getOrPut(id) { Seen(title, series, pkg, 0f, 0f, 0, HashSet(), at, at) }
             s.pkg = pkg
-            step(s, progress, season, episode, at)
+            step(s, progress, season, episode, at) || fresh
         }
         if (changed) save(c)
     }
@@ -253,12 +254,19 @@ object Taste {
     /** What an app says is playing: kept when it's a film or an episode of something, not a clip. */
     fun playing(pkg: String, title: String?, positionMs: Long, durationMs: Long) {
         val c = app ?: return
-        if (title.isNullOrBlank() || durationMs < MIN_LENGTH_MS || positionMs <= 0 || Resume.alias(pkg) !in VIDEO || pkg == "com.netflix.ninja") return
-        val progress = (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+        if (title.isNullOrBlank()) return
+        val progress = directProgress(pkg, positionMs, durationMs) ?: return
         val at = System.currentTimeMillis()
         // Other apps don't say whether it's a film or which episode, so the length decides. An episode's
         // own name won't be found as a show, so it teaches nothing rather than something wrong.
         io.execute { runCatching { note(c, title, durationMs < FILM_MS, pkg, progress, null, null, at) } }
+    }
+
+    // The media session belongs to the player regardless of where it was launched.
+    // Netflix's Continue list has the reliable title and duration instead.
+    internal fun directProgress(pkg: String, positionMs: Long, durationMs: Long): Float? {
+        if (durationMs < MIN_LENGTH_MS || positionMs <= 0 || Resume.alias(pkg) !in VIDEO || pkg == "com.netflix.ninja") return null
+        return (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
     }
 
     /** For tests: start again from nothing. */

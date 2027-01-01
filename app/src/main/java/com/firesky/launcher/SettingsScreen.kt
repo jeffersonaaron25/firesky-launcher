@@ -124,10 +124,7 @@ fun settingRows(s: HomeState, act: Actions): List<SettingRow> {
         ),
         SettingRow(
             "Phone", when (val n = Phones.hub?.paired?.size ?: 0) { 0 -> "Off"; 1 -> "1 phone"; else -> "$n phones" },
-            "Scan a code to search, open apps and manage picks on this TV. Only pair phones you trust.", run = {
-                s.managingPhones = true
-                Phones.hub?.show()
-            },
+            "Scan a code to search, open apps and manage picks on this TV. Only pair phones you trust.", run = s::openPhones,
         ),
         SettingRow(
             "New and Trending", if (Tmdb.on) "On" else "Off",
@@ -230,7 +227,7 @@ fun SettingsScreen(s: HomeState, act: Actions) {
             }
         }
     }
-    if (s.settings && s.managingPhones) PhonePanel()
+    if (s.managingPhones) PhonePanel()
     QrPage(
         s.phoneUrl != null, "New and Trending",
         if (s.phoneUrl.isNullOrEmpty()) listOf("FireSky couldn't open the page.", "Is the TV connected to your home network?")
@@ -309,8 +306,9 @@ private fun PhonePanel() {
                 hub == null -> "The FireSky Home button service needs to be running."
                 hub.connected != null -> "On your phone, keep FireSky on your home screen to come back."
                 qr == null -> "Connect the TV to your home network and try again."
-                else -> "On your home Wi-Fi, scan the code with your camera.\nOnly pair phones you trust."
-            }, 22f, 400, .8f, lines = 2)
+                else -> "Scan the code with your camera. Only pair phones you trust.\n" +
+                    "Your phone must be on the same home network as this TV. Mobile data and guest Wi-Fi won't work."
+            }, 21f, 400, .8f, lines = 3)
             Spacer(Modifier.height(z.d(24)))
             val start = (index - 3).coerceIn(0, (names.size - 5).coerceAtLeast(0))
             for (i in start..minOf(names.size, start + 5)) {

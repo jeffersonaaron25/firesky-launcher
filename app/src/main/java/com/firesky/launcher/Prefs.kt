@@ -20,6 +20,7 @@ object Prefs {
 
     fun init(c: Context) {
         store = c.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        Links.init(c)
     }
 
     /** Back to the build's defaults alone, for tests. */

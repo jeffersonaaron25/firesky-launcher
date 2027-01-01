@@ -20,7 +20,7 @@ import java.util.Locale
 import java.util.WeakHashMap
 import kotlin.math.roundToInt
 
-enum class Kind { APP, RESUME, KODI, USUAL, TITLE, PS5, HDMI, SETTINGS, ALL, WEATHER, SETUP, UPDATE }
+enum class Kind { APP, RESUME, KODI, USUAL, TITLE, PS5, HDMI, SETTINGS, ALL, WEATHER, PHONE, SETUP, UPDATE }
 
 /**
  * Anything you can select: a dock tile, a Tonight card or the weather. The hero shows its label, title and meta.
@@ -50,6 +50,8 @@ data class Card(
     val why: String = "",
     val saved: Boolean = false,
     val unstartedEpisode: Boolean = false,
+    val reasonId: String = "",
+    val subject: String = "",
 )
 
 /** The first suggestion ends the short row. New episodes and everything you're midway through stay. */
@@ -166,7 +168,12 @@ class HomeState {
     var settingsIndex by mutableIntStateOf(0)
     /** Bumped when a setting changes, so whatever shows it is drawn again. */
     var settingsTick by mutableIntStateOf(0)
+    /** The phone panel is up, over FireSky's settings or straight over Home. */
     var managingPhones by mutableStateOf(false)
+    fun openPhones() {
+        managingPhones = true
+        Phones.hub?.show()
+    }
     fun closePhones() {
         if (managingPhones) Phones.hub?.hide()
         managingPhones = false
@@ -231,6 +238,16 @@ class HomeState {
     // Reads and edits run on the main thread, so a later full-set write cannot undo a phone edit.
     private var library = Library()
     internal val saved get() = library.saved
+    internal val less get() = library.less
+    internal var warmPicks: () -> Unit = {}
+
+    internal fun setReason(id: String, subject: String, reduce: Boolean) {
+        library.less = if (reduce) less + (id to subject) else less - id
+        layout?.less = less
+        warmPicks()
+    }
+
+    internal fun allowFeed(t: Tmdb.Item) = (if (t.isNew) "new" else "trending") !in less
     /** What's been learned from watching, and the titles picks are made from. */
     var pool by mutableStateOf<Picks.Pool?>(null)
     /** A pretend sky for trying the weather's pick out over adb; "none" for no story. */
@@ -345,6 +362,17 @@ class HomeState {
         Card(WX, Kind.WEATHER, null, "Now", w.condition, "Feels ${w.feels}° · Wind ${w.wind} ${Prefs.windUnit}", SKY)
     }
 
+    /** The phone beside the weather. Only where a phone can connect: the Home button service answers it. */
+    fun phoneCard(): Card? = Phones.hub?.let { h ->
+        val n = h.paired.size
+        val title = h.using?.let { "$it connected" } ?: when (n) { 0 -> "Connect your phone"; 1 -> "1 phone paired"; else -> "$n phones paired" }
+        Card(PHONE, Kind.PHONE, null, "Phone", title,
+            if (n == 0) "Search, type and open apps from your phone" else "Press OK to add or remove a phone", SKY, on = h.using != null)
+    }
+
+    /** The corner, left to right, where the remote can go. */
+    fun corner() = listOfNotNull(phoneCard(), wxCard())
+
     /** Keep the service and its picture together, even for a title offered by two apps. */
     internal fun backdrop(c: Card): String? =
         titles.firstOrNull { it.key == c.hideId && it.pkg == c.pkg }?.backdrop
@@ -366,10 +394,14 @@ class HomeState {
         if (title.key in saved) return
         keepSaved(mapOf(title.key to title) + saved)
         Passed.opened(title.key)
+        relearn()
     }
 
     internal fun unsave(id: String) {
-        if (id in saved) keepSaved(saved - id)
+        if (id in saved) {
+            keepSaved(saved - id)
+            relearn()
+        }
     }
 
     private fun keepSaved(titles: Map<String, SavedTitle>) {
@@ -473,13 +505,14 @@ class HomeState {
         val bookmarks = savedCards(unavailable, now)
         val gone = if (saved.isEmpty()) unavailable else unavailable + (saved.keys - bookmarks.keys)
         val skip = gone + Passed.resting()
-        val chosen = pool?.let { p -> Picks.row(p, sky(), room, skip, { app(it.pkg) != null && hasArt(it.key) }, week()) }.orEmpty()
+        val chosen = pool?.let { p -> Picks.row(p, sky(), room, skip, { it.pkg !in hiddenApps && app(it.pkg) != null && hasArt(it.key) }, week(), less.keys) }.orEmpty()
         val picked = chosen.map { p ->
             val a = app(p.cand.pkg)!!
-            Card("t-${p.cand.key}", Kind.TITLE, p.cand.pkg, p.tag, p.cand.title, "", hues["t-${p.cand.key}"] ?: a.hue, hideId = p.cand.key, link = p.cand.link, why = p.why)
+            Card("t-${p.cand.key}", Kind.TITLE, p.cand.pkg, p.tag, p.cand.title, "", hues["t-${p.cand.key}"] ?: a.hue, hideId = p.cand.key, link = p.cand.link ?: Links.to(p.cand.pkg, p.cand.key), why = p.why,
+                reasonId = p.reasonId, subject = p.subject)
         }
         val taken = chosen.mapTo(HashSet()) { it.cand.key }
-        val usable = titles.filter { app(it.pkg) != null && hasArt(it.key) && it.key !in taken }
+        val usable = titles.filter { allowFeed(it) && it.pkg !in hiddenApps && app(it.pkg) != null && hasArt(it.key) && it.key !in taken }
         var feed = Tmdb.pick(usable, useMinutes, skip, room - picked.size)
         // Resting cards come back before the row goes short: stepping aside is for making way.
         if (picked.size + feed.size < room && skip.size > gone.size) {
@@ -488,7 +521,8 @@ class HomeState {
         }
         val suggestions = picked + feed.map { t ->
             val a = app(t.pkg)!!
-            Card("t-${t.key}", Kind.TITLE, t.pkg, if (t.isNew) "New" else "Trending", t.title, "", hues["t-${t.key}"] ?: a.hue, hideId = t.key, link = t.link)
+            Card("t-${t.key}", Kind.TITLE, t.pkg, if (t.isNew) "New" else "Trending", t.title, "", hues["t-${t.key}"] ?: a.hue, hideId = t.key, link = t.link ?: Links.to(t.pkg, t.key),
+                reasonId = if (t.isNew) "new" else "trending", subject = if (t.isNew) "New releases" else "Trending titles")
         }
         if (bookmarks.isEmpty()) return mine + suggestions
         val featured = if (savedFirst) null else suggestions.firstOrNull()
@@ -819,7 +853,8 @@ class HomeState {
      * Where Up or Down goes from the tile you're on: back to where you were in the row it goes to,
      * as on Fire TV's own home, rather than to whichever tile is nearest. The weather is over the far
      * end of a row that runs on past the screen, and the dock is shorter than the row, so the nearest
-     * was rarely the one you'd left. Null when there's nowhere to go back to and the nearest will do.
+     * was rarely the one you'd left. Up from the top row is always the weather, with the phone beside it.
+     * Null when there's nowhere to go back to and the nearest will do.
      */
     fun backTo(up: Boolean): String? {
         if (allApps) return null
@@ -828,10 +863,11 @@ class HomeState {
         val k = current ?: return null
         fun List<Card>.has(x: String?) = x != null && any { it.key == x }
         fun List<Card>.at(x: String?) = x?.takeIf { has(it) }
+        val corner = corner().lastOrNull()?.key
         return when {
-            shelf.has(k) -> { shelfAt = k; if (up) null else dock.at(dockAt) }
-            dock.has(k) -> { dockAt = k; if (up && shelf.isNotEmpty()) shelf.at(shelfAt) else null }
-            k == WX -> if (up) null else if (shelf.isNotEmpty()) shelf.at(shelfAt) else dock.at(dockAt)
+            shelf.has(k) -> { shelfAt = k; if (up) corner else dock.at(dockAt) }
+            dock.has(k) -> { dockAt = k; if (!up) null else if (shelf.isNotEmpty()) shelf.at(shelfAt) else corner }
+            k == WX || k == PHONE -> if (up) null else if (shelf.isNotEmpty()) shelf.at(shelfAt) else dock.at(dockAt)
             else -> null
         }
     }
@@ -897,7 +933,7 @@ class HomeState {
     }
 
     /** Nothing is open over the home screen. */
-    val plain get() = brief == null && !idle && !allApps && !panel && !quickGuide && detail == null && menu == null && moving == null && finishBy == null
+    val plain get() = brief == null && !idle && !allApps && !panel && !managingPhones && !quickGuide && detail == null && menu == null && moving == null && finishBy == null
 
     /** The first card: where Home and waking put you. */
     fun first(): String? = (tonight().firstOrNull() ?: dock().firstOrNull())?.key
@@ -932,6 +968,7 @@ class HomeState {
         /** The card for the music playing, whose picture is drawn for each song. */
         const val MUSIC_CARD = "t-music"
         const val WX = "wx"
+        const val PHONE = "phone"
         const val MAX_CARDS = 8
         /** Cards of the row in view before it moves along. */
         const val IN_VIEW = 5
@@ -950,6 +987,7 @@ class HomeState {
 }
 
 private class Library {
+    var less by mutableStateOf<Map<String, String>>(emptyMap())
     var saved by mutableStateOf<Map<String, SavedTitle>>(emptyMap())
     var hidden by mutableStateOf<Set<String>>(emptySet())
     var rated by mutableStateOf<Set<String>>(emptySet())
@@ -968,8 +1006,16 @@ private class Layout(ctx: Context) {
             it.saved = saved
             it.hidden = cards
             it.rated = Taste.said(ctx)
+            it.less = less
         }
     }
+
+    var less: Map<String, String>
+        get() = runCatching {
+            val json = org.json.JSONObject(p.getString("less", "{}")!!)
+            json.keys().asSequence().associateWith { json.getString(it) }
+        }.getOrDefault(emptyMap())
+        set(v) { p.edit { putString("less", org.json.JSONObject(v).toString()) } }
 
     fun name(id: String) = p.getString("hidden.$id", null)
     fun name(id: String, title: String?) = p.edit { putString("hidden.$id", title) }

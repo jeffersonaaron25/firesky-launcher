@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity(), Actions {
     private var opened = false
     private var away = false
     private var titlesJob: Job? = null
+    private var linksJob: Job? = null
     private var relearnJob: Job? = null
     private var watchArtJob: Job? = null
     private var appsJob: Job? = null
@@ -90,20 +91,20 @@ class MainActivity : ComponentActivity(), Actions {
                 s.skyTest = i.getStringExtra("sky")
                 val spec = i.getStringExtra("as")
                 if (spec == null) { Picks.drop(); loadTitles(); return }
-                val titles = s.titles; val have = s.apps.mapTo(HashSet()) { it.pkg }; val use = s.useMinutes; val hidden = s.hiddenCards
+                val titles = s.titles; val have = s.apps.mapTo(HashSet()) { it.pkg }; val sky = s.sky(); val week = s.week()
                 lifecycleScope.launch(Dispatchers.IO) {
                     val now = System.currentTimeMillis()
                     val seen = spec.split(';').mapNotNull { p ->
                         val (k, title) = p.trim().split(':', limit = 2).takeIf { it.size == 2 } ?: return@mapNotNull null
-                        val n = k.drop(1).toIntOrNull() ?: 1
+                        val n = k.drop(1).trimEnd('+', '-').toIntOrNull()?.coerceIn(0, 100) ?: 1
                         val at = now - (if (n == 0) 30 else 3) * 86_400_000L
                         when {
                             k.startsWith("t") -> Taste.Seen(title, true, "", 1f, 1f, 0, (1..n).mapTo(HashSet()) { "1x$it" }, at, at)
                             n == 0 -> Taste.Seen(title, false, "", .1f, .1f, 0, HashSet(), at, at)
                             else -> Taste.Seen(title, false, "", 1f, 1f, n, HashSet(), at, at)
-                        }
+                        }.also { it.said = when (k.lastOrNull()) { '+' -> 1; '-' -> -1; else -> 0 } }
                     }
-                    runCatching { Picks.refresh(this@MainActivity, titles, have, use, hidden, seen) }
+                    runCatching { Picks.refresh(this@MainActivity, titles, have, emptyMap(), emptySet(), seen, sky, week) }
                         .onFailure { android.util.Log.w("FireSkyPicks", "couldn't try picks", it) }
                     withContext(Dispatchers.Main) { loadTitles() }
                 }
@@ -148,6 +149,7 @@ class MainActivity : ComponentActivity(), Actions {
         registerReceiver(inputTrial, android.content.IntentFilter("com.firesky.launcher.HDMI"), android.Manifest.permission.DUMP, null)
         registerReceiver(briefTrial, android.content.IntentFilter("com.firesky.launcher.BRIEF"), android.Manifest.permission.DUMP, null)
         s.relearn = ::relearnSoon
+        s.warmPicks = { loadTitles() }
         // Usually made already, so the dock is there in the very first frame.
         Apps.ready()?.let { s.apps = it }
         s.drawn = { drawn = true; HomeKey.mark("backdrop drawn"); if (fresh && settled && entered) land() }
@@ -429,7 +431,7 @@ class MainActivity : ComponentActivity(), Actions {
     private fun snap() {
         val bg = s.live?.frame() ?: return
         Backdrop.keep(this, bg)
-        if (s.settings || s.nearIdle() || s.brief != null || s.panel || s.detail != null || s.allApps || s.menu != null || s.quickGuide) return
+        if (s.settings || s.managingPhones || s.nearIdle() || s.brief != null || s.panel || s.detail != null || s.allApps || s.menu != null || s.quickGuide) return
         val d = window.decorView
         val status = s.rects[STATUS]
         val shape = s.shape(s.focusAt)
@@ -577,14 +579,14 @@ class MainActivity : ComponentActivity(), Actions {
         titlesJob = lifecycleScope.launch(Dispatchers.IO) {
             val ctx = this@MainActivity
             var items = Tmdb.cached(ctx)
-            if (items.isEmpty() || Tmdb.stale(ctx)) items = Tmdb.refresh(ctx) ?: items
+            if (items.isEmpty() || Tmdb.stale(ctx)) items = Tmdb.refresh(ctx, s.shownApps.mapTo(HashSet()) { it.pkg }) ?: items
             // Art for the picks likely to be shown, the weather's included, then for the New and Trending after them.
             suspend fun art(pool: Picks.Pool?): List<Tmdb.Item> {
                 val chosen = pool?.let { p ->
-                    Picks.row(p, s.sky(), HomeState.MAX_CARDS + 2, s.skipCards(), { s.app(it.pkg) != null }, s.week()).map { it.cand } +
+                    Picks.row(p, s.sky(), HomeState.MAX_CARDS + 2, s.skipCards(), { it.pkg !in s.hiddenApps && s.app(it.pkg) != null }, s.week(), s.less.keys).map { it.cand } +
                         listOf("storm", "snow", "night").mapNotNull { sky -> p.cands.firstOrNull { sky in it.skies && s.app(it.pkg) != null } }
                 }.orEmpty().distinctBy { it.key }.map { it.item() }
-                val mine = items.filter { s.app(it.pkg) != null }
+                val mine = items.filter { s.allowFeed(it) && it.pkg !in s.hiddenApps && s.app(it.pkg) != null }
                 val picks = chosen + Tmdb.pick(mine, s.useMinutes, s.skipCards(), HomeState.MAX_CARDS + 2)
                 for (t in picks) {
                     val key = "t-${t.key}"
@@ -608,7 +610,8 @@ class MainActivity : ComponentActivity(), Actions {
             show(pool)
             if (again || pool == null || Picks.stale(ctx)) {
                 val have = s.apps.mapTo(HashSet()) { it.pkg }
-                pool = runCatching { Picks.refresh(ctx, items, have, s.useMinutes, s.hiddenCards) }
+                pool = runCatching { Picks.refresh(ctx, items, have - s.hiddenApps, s.useMinutes, s.hiddenCards,
+                    sky = s.sky(), week = s.week(), saved = s.saved.keys) }
                     .onFailure { android.util.Log.w("FireSkyPicks", "couldn't make picks", it) }.getOrNull() ?: pool
                 show(pool)
             }
@@ -618,6 +621,8 @@ class MainActivity : ComponentActivity(), Actions {
                 s.saved.keys.take(HomeState.MAX_CARDS).forEach { listed += "t-$it" }
                 s.thumbs.keys.filter { it.startsWith("t-title:") && it !in listed }.forEach { s.thumbs.remove(it); s.hues.remove(it) }
             }
+            // Wikidata turned some titles down. In a minute it answers again, and the cards find their links.
+            if (Tmdb.owing && linksJob?.isActive != true) linksJob = lifecycleScope.launch(Dispatchers.IO) { delay(LINKS_AFTER_MS); Tmdb.askAgain() }
             val title = s.kodi?.title ?: return@launch
             val art = Tmdb.find(ctx, title)?.let { Tmdb.art(ctx, it) }?.let(Tmdb::card) ?: return@launch
             withContext(Dispatchers.Main) { s.hues["t-kodi"] = Color(art.accent); s.thumbs["t-kodi"] = art.thumb }
@@ -767,6 +772,7 @@ class MainActivity : ComponentActivity(), Actions {
             Kind.SETTINGS -> if (!HomeKey.openSettings(this)) s.toast = "Couldn't open settings"
             Kind.ALL -> s.allApps = true
             Kind.WEATHER -> s.panel = true
+            Kind.PHONE -> s.openPhones()
             Kind.SETUP -> s.guide = true
             Kind.UPDATE -> update()
         }
@@ -836,6 +842,7 @@ class MainActivity : ComponentActivity(), Actions {
         const val SETTLE_FRAMES = 6
         /** How long after the last thing you said about a title the picks are learned again. */
         const val RELEARN_AFTER_MS = 20_000L
+        private const val LINKS_AFTER_MS = 65_000L
         /** Seconds before asking for the weather again, after each try in a row that got nothing. */
         val RETRY_S = longArrayOf(3, 3, 5, 5, 10, 10, 20, 30)
     }

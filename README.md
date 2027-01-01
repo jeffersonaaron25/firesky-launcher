@@ -51,7 +51,7 @@ No ads, no sponsored rows, no account. It learns your habits on the TV and keeps
 - **Not tonight.** Set a suggestion aside until 4 a.m. local time without teaching FireSky you disliked it. Press **Back** while the message is up to undo.
 - **Usually now** puts a familiar app first if you use it around this hour on at least three different days and spend twice as long there as in the next app. A title you're watching in that app comes first if it has one. Weaker suggestions still wait until there's nothing to resume. This stays on the TV and needs usage access.
 - **New on your apps:** new and trending films and shows on the services you have installed, plus new episodes and seasons of what you watch. Optional; needs a free TMDB key.
-- **Picks from what you watch.** FireSky learns from what you finish, watch again or give up on. Each pick gives a reason, like the next film in a series you've started or a director you like. There's also a pick for the weather and a wild card each week. A suggestion you pass over three days running steps aside for a few weeks. Choose **Not interested** from the tile menu to remove a suggestion. If you've already watched it, open its info page and choose **Seen it**, then **Liked it** or **Didn't like it**. FireSky uses your answer to improve its picks. Your history stays on the TV. FireSky sends only the title name to TMDB when looking it up.
+- **Picks from what you watch.** FireSky learns from what you finish, watch again or give up on. Each pick gives a reason, like the next film in a series you've started or a director you like. There's also a pick for the weather and a wild card each week. A suggestion you pass over three days running steps aside for a few weeks. Choose **Not interested** from the tile menu to remove a suggestion. If you've already watched it, open its info page and choose **Seen it**, then **Liked it** or **Didn't like it**. FireSky uses your answer to improve its picks. Your history stays on the TV. Your ratings matter most, and saving a title gives it a small boost.
 - **Title pages:** the title's own logo, standing in the place its story is set (a film at sea on water, one in New York in the city), with the plot, year, rating, running time, genres, cast and TMDB score, and buttons to play it or watch its trailer in YouTube.
 - **Music:** while music plays on the TV, a Now playing card leads the row with the cover, the song and the artist. Select it, or leave the screen alone, and the song shows large, the whole scene takes the cover's colours, and OK opens the music app. The TV stays awake while you listen.
 - **Weather:** now, the next 12 hours and the week, with a heads-up when rain is coming. Also wind and gusts, humidity, UV, air quality, the length of the day (or the moon's phase at night), and what's worth looking for in tonight's sky: planets, the space station, meteors, the northern lights. Select the temperature in the top corner. No API key needed.
@@ -179,13 +179,21 @@ To arrange the dock, hold **OK** on a tile to move or hide it.
 
 ### Connect your phone
 
-On your home Wi-Fi, open **FireSky settings → Phone** on the TV. Scan the code with your camera while it is on screen. When the TV confirms the connection, choose **Keep FireSky on your home screen** on the phone to come back with one tap. A bookmark works too, but Safari forgets the connection after a week without a visit. Choose **Show a new code** for another phone. Closing the panel invalidates an unused code. Remove lost phones on the TV. If your TV gets a different network address, remove the old entry and scan again.
+Your phone must be on the same home network as this TV. Mobile data and guest Wi-Fi won't work.
+
+On the TV, press **Up** to the temperature in the corner, **Left** to the phone icon and **OK**, or open **FireSky settings → Phone**. Scan the code while it is showing. Pair only phones you trust. Each code connects one phone. Closing the panel cancels an unused code. Select **Show a new code** for another phone. Select a phone on the TV to remove it.
+
+After pairing, tap **Show me** under **Keep FireSky on your home screen** and follow the steps for your browser. **Not now** leaves a small shortcut button in the header. If a browser inside another app can’t add icons, copy the private link into your usual browser. **Don’t share the icon or link.** Both contain the key to this TV. This icon works at home, on the same network as your TV.
+
+If the page is already open, it retries while visible and keeps your search. If the TV is asleep, tap **Wake TV**. If the TV doesn’t answer, check that it’s on, join its home network and turn off any VPN. If an iPhone browser asked for local network access, check **Settings → Privacy & Security → Local Network**. After a minute, if everything looks right, the TV’s address may have changed. Scan a new code in **Phone** and replace the old icon. If the phone was removed, it needs a new code. Away from home the page itself can’t load, so you’ll see the browser’s own error.
 
 Type a film or show on your phone. The TV looks up matches and small posters through TMDB, checks services in your region and looks for direct links through Wikidata. **Open on TV** goes to a title when the service supports it. **Open Netflix**, for example, opens the app. Availability is an estimate from JustWatch via TMDB and may need a subscription. Titles you can only rent or buy say so. If YouTube is installed, you can send it the search too. The phone can't type into fields inside other apps.
 
-**Apps** works without a TMDB key. It lists dock apps first, then the rest of All apps and your HDMI sources. Apps hidden from All apps stay hidden.
+The first few dock apps appear below the empty search box. Tap an icon to open the app on your TV. **Apps** works without a TMDB key. It lists dock apps first, then the rest of All apps and your HDMI sources. Apps hidden from All apps stay hidden.
 
-**For you** shows current Home suggestions and why they fit. On a title there or in Search, choose **•••** for **Save for later**, **Seen it** or **Not interested**. If you’re just getting started, search for a few favourites and mark them as liked.
+**For you** shows Home suggestions with a picture and why they fit. On any title, tap **Info** for the description, cast, running time and a trailer on TV when available. On a title there or in Search, choose **•••** for **Save for later**, **Seen it** or **Not interested**. You can undo **Not interested** immediately in the confirmation message or later in **Library**. If you’re just getting started, search for a few favourites and mark them as liked.
+
+Choose **Less of this** beside a reason in **For you** to see fewer suggestions for that reason. To bring it back, tap **Showing less of** and choose **Undo**. This choice applies to the household. It leaves your saved titles and ratings alone, and the same title can still appear for another reason.
 
 **Library** lets you open or remove **Saved** titles, undo **Not interested**, and change or remove your own ratings in **Rated**. Removing a rating lets FireSky use what it observed on the TV again. An unavailable title can still be saved on the phone. Only titles with an available app can open on TV. Older hidden titles may show a film or show number until TMDB can supply a name.
 
@@ -211,11 +219,18 @@ The page your phone opens from the QR code walks through this too.
 | **Hold OK** or **Menu (☰)** | Choose **Finish by…**, **Not tonight** or **Not interested** on a suggestion. On Continue and new episodes, use **Hide this** to remove the card. On Settings, choose FireSky settings or Amazon home |
 | **Play/Pause** | Play or resume the highlighted title from Home, Finish by or info. Some services open the title page or app instead. From the dock, continue the first unfinished title in the row. On the music card, control the music |
 | **Up** to the temperature in the corner, then **OK** | Weather |
+| **Left** from the temperature to the phone, then **OK** | Connect or remove a phone. The icon is dim until one is paired, and has a green dot while a phone has FireSky's page open |
 | **Home** | Return to FireSky, on the tile you left from. Press again for the first card |
 | **Hold ≡** in another app | The time, the weather and your apps over what's playing |
 | **Back** | Close All apps, the weather, a title page or the settings. On Home, fold the longer row back up |
 
 When you return from a show, FireSky keeps it selected as your progress updates. If a suggestion becomes a Continue card, FireSky follows it when it can match the show and service. Once you move the selection, it stays with your choice.
+
+**How your picks work.** FireSky uses your likes and dislikes, saves, and what supported apps report even when you start a film or show inside the app. Finishing counts in its favour. A partial watch only counts against a title after two weeks away, with most of the effect on its themes. FireSky needs a title and usable progress from the app. Some players share neither.
+
+Picks favour distinctive things several favourites have in common. FireSky looks for variety among close matches and gives more weight to scores with more votes. The day's picks stay where they are until the next viewing day, apart from the one for the weather, which follows the sky outside. Your choices can change the row sooner.
+
+Suggestions include Disney+, Peacock and Paramount+ where available. Disney+ and Peacock can open a title directly when Wikidata has an ID. Paramount+ opens the app. Availability varies by country and subscription.
 
 **Your saved titles.** Saves stay on this TV when the suggestions change. Opening an app keeps the bookmark. To remove it, choose **Unsave** on the info page. Marking a title as seen or choosing **Not interested** also removes it. **Not tonight** only sets it aside until 4 a.m. FireSky keeps the original service with the bookmark. If you hide or uninstall that app, its saves stay out of sight until the app returns.
 
@@ -269,14 +284,14 @@ FireSky has no account, analytics or cloud server. Your viewing history stays on
 |---|---|
 | [GeoJS](https://www.geojs.io) or [ipwho.is](https://ipwho.is) | Your approximate location from your IP address, once a week. Only the city-level result is kept. |
 | [Open-Meteo](https://open-meteo.com) | Weather and air quality for that location |
-| [TMDB](https://www.themoviedb.org) and [Wikidata](https://www.wikidata.org) | Titles, artwork, logos and keywords, and links to them in your apps (with your own TMDB key). For picks, titles you've watched are looked up by name; nothing else about your viewing is sent. |
+| [TMDB](https://www.themoviedb.org) and [Wikidata](https://www.wikidata.org) | Titles, artwork, logos and keywords, and links to them in your apps (with your own TMDB key). For picks, FireSky looks up titles by name and requests matches using public title, person, keyword and provider IDs and your streaming region. Ratings, progress and learned weights stay on the TV. |
 | [NOAA SWPC](https://www.swpc.noaa.gov) | Northern lights forecast |
 | [CelesTrak](https://celestrak.org) | The space station's orbit |
 | [GitHub](https://github.com/jeffersonaaron25/firesky-launcher/releases) | New releases of FireSky |
 
 **Phone is optional.** The Home button service listens on the TV’s private Wi-Fi or Ethernet address on port 48116 only while the code is showing or at least one phone is paired. It works while other apps are open. Do not forward this port. Each code contains a fresh 256-bit secret in the address fragment. The browser removes it from the address bar, except while you're adding the page to your home screen, because the icon needs it. It remembers the secret locally and uses AES-256-GCM for requests and replies. The TV remembers which requests it has accepted across restarts. Remove the last phone and close the panel to turn the listener off. The page contacts only the TV. Your TV sends title queries to TMDB and passes the query to YouTube only when you choose that action. The TMDB key stays on the TV.
 
-Everyone with a paired browser can open visible apps and inputs, see recommendations, and view or change the household’s saves, hidden suggestions and explicit ratings. The page has no viewing history or logs. Explanations omit the names of previously watched titles. Removing a phone blocks its next request.
+Everyone with a paired browser can wake the TV, open visible apps and inputs, see recommendations, and view or change the household’s saves, hidden suggestions, reduced reasons and explicit ratings. The page has no viewing history or logs. Explanations omit the names of previously watched titles. Removing a phone blocks its next request.
 
 **Use only a trusted home network.** The page itself loads over plain HTTP. Someone already on the network who can tamper with traffic could alter the page as it loads and gain access to the pairing key. The page uses a local copy of [noble-ciphers 2.5.0](app/src/main/assets/phone/noble.LICENSE).
 
@@ -293,6 +308,8 @@ The setup grants these permissions over ADB. What they read stays on the TV, exc
 | Accessibility service | Home button handling, and the glance over other apps |
 | Install apps | Installing FireSky's own updates, after you confirm on screen |
 
+Android grants one more by itself: keeping the TV awake, used for the moment it takes to turn the screen on when a paired phone asks.
+
 ## How it works
 
 Fire OS doesn't allow replacing its home screen. FireSky uses an accessibility service, as other Fire TV launchers do. To make Home feel instant, it watches the system log for the Home press, covers the screen with a snapshot of itself, and brings itself to the front, avoiding the five-second delay Fire OS normally applies.
@@ -300,6 +317,8 @@ Fire OS doesn't allow replacing its home screen. FireSky uses an accessibility s
 On wake, FireSky steps aside when Fire OS identifies an HDMI or casting wake, or a voice wake that opens an app. A previous app reappearing by itself doesn't count. Unrecognised wakes work like a remote wake, and if nothing takes the screen after an HDMI or casting wake, FireSky comes back in place of Amazon's home. Home still works afterwards, and the brief waits for a wake when you can see it. If FireSky doesn't start, it retries within its crash guard and removes the cover after three seconds, allowing up to five if the activity has started. See [`HomeKey.kt`](app/src/main/java/com/firesky/launcher/HomeKey.kt).
 
 The sky is computed on the TV from published formulas (Meeus for the sun and moon, JPL orbital elements for the planets, SGP4 for the space station) and rendered with OpenGL ES. The unit tests check it against [Astronomy Engine](https://github.com/cosinekitty/astronomy) and [satellite.js](https://github.com/shashwatak/satellite-js).
+
+The daily picks refresh shares a limit of 70 uncached title searches and detail requests across restarts and feedback. Without a network it stops after three tries, which don't count, and starts again next time. Discover results and TV credits are cached for a week. Film discovery supports people and themes. Show discovery supports themes, so FireSky checks the TV credits of the strongest matches against regional availability. Wikidata requests group titles from all services together. The links it gives are kept on the TV, so only titles new to FireSky are asked about.
 
 Built with Kotlin and Jetpack Compose.
 

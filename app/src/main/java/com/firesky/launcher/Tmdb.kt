@@ -23,14 +23,13 @@ import java.util.Locale
 object Tmdb {
     private const val TAG = "FireSkyTitles"
     private const val API = "https://api.themoviedb.org/3/"
-    private const val MAX_AGE_MS = 20 * 3_600_000L
     private const val PER_LIST = 6
     private const val NEUTRAL = 0xFF6A6A78.toInt()
     /** A selected Tonight card is about this many pixels wide on a 1080p screen. */
     private const val CARD_PX = 400
     private const val NEW_DAYS = 60
     /** News, reality, soap and talk: not what a home screen should lead with. */
-    private const val SKIP_GENRES = "10763,10764,10766,10767"
+    internal const val SKIP_GENRES = "10763,10764,10766,10767"
 
     val on get() = Prefs.tmdbKey.isNotBlank()
 
@@ -41,9 +40,19 @@ object Tmdb {
         val key get() = "title:${if (movie) "m" else "t"}$id"
     }
 
-    private class Service(val pkg: String, val provider: Int, val tvProp: String, val movieProp: String, val link: (Boolean, String) -> String)
+    private class Service(val pkg: String, val provider: Int, val tvProp: String, val movieProp: String, val link: (Boolean, String) -> String?)
 
+    private val disneyId = Regex("entity-[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+    private val peacockId = Regex("(movies|tv)/[a-z0-9-]+")
     private val SERVICES = listOf(
+        Service("com.disney.disneyplus", 337, "P13902", "P13902") { _, id ->
+            if (disneyId.matches(id)) "https://www.disneyplus.com/browse/$id" else null
+        },
+        Service("com.peacocktv.peacockandroid", 386, "P11815", "P11815") { movie, id ->
+            if (peacockId.matches(id) && movie == id.startsWith("movies/")) "https://www.peacocktv.com/stream-$id" else null
+        },
+        // Paramount's Wikidata property is for videos. Neither sample resolved to a title page.
+        Service("com.cbs.ott", 531, "", "") { _, _ -> null },
         Service("com.netflix.ninja", 8, "P1874", "P1874") { _, id -> "https://www.netflix.com/title/$id" },
         Service("com.apple.atve.amazon.appletv", 350, "P9751", "P9586") { m, id -> "https://tv.apple.com/${Prefs.region.lowercase()}/${if (m) "movie" else "show"}/x/$id" },
         Service("com.amazon.firebat", 9, "P8055", "P8055") { _, id -> "https://watch.amazon.com/detail?asin=$id" },
@@ -82,6 +91,10 @@ object Tmdb {
 
     /** Said without the address, which has the TMDB key in it. */
     private class Refused(code: Int) : java.io.IOException("HTTP $code")
+    private class Declined(code: String) : java.io.IOException(code.filter { it.isLetterOrDigit() || it in "-_" }.take(60))
+
+    /** No answer came at all: no network, rather than TMDB saying no. */
+    internal fun unreached(e: Throwable) = e is java.io.IOException && e !is Refused
 
     private fun get(url: String, agent: String = "FireSky/0.1", quick: Boolean = false): String {
         val c = URL(url).openConnection() as HttpURLConnection
@@ -92,31 +105,61 @@ object Tmdb {
         return c.inputStream.use { it.bufferedReader().readText() }
     }
 
-    /** The app a TMDB watch provider is, if FireSky knows it. Amazon is listed under two numbers. */
-    fun pkgOf(provider: Int): String? = if (provider == 119) "com.amazon.firebat" else SERVICES.firstOrNull { it.provider == provider }?.pkg
+    // Standalone subscription tiers only. Amazon and Roku channels have separate apps.
+    private val tiers = mapOf(386 to listOf(386, 387), 531 to listOf(531, 2303, 2616))
+    fun pkgOf(provider: Int): String? = when (provider) {
+        119 -> "com.amazon.firebat"
+        else -> SERVICES.firstOrNull { it.provider == provider || tiers[it.provider]?.contains(provider) == true }?.pkg
+    }
+
+    internal fun providersOf(pkg: String): List<Int> = providerOf(pkg)?.let { tiers[it] ?: listOf(it) }.orEmpty()
 
     /** TMDB's number for an app's service. */
     fun providerOf(pkg: String): Int? = SERVICES.firstOrNull { it.pkg == pkg }?.provider
 
     /** Direct links into each title's app, from Wikidata, where it knows the app's own ID. */
     fun linksFor(items: List<Item>, quick: Boolean = false): Map<String, String> {
-        val ask = items.filter { i -> SERVICES.any { it.pkg == i.pkg } }.distinctBy { it.key }
-        val known = if (quick) ask.mapNotNull { i -> memo[i.pkg + i.key]?.let { i.key to it } }.toMap() else emptyMap()
-        val out = HashMap(known)
-        for (l in ask.filter { it.key !in known }.chunked(50)) {
-            runCatching { links(l, quick) }.onSuccess { found ->
+        val links = serviceLinks(items, quick)
+        return items.mapNotNull { i -> links[i.pkg + i.key]?.let { i.key to it } }.toMap()
+    }
+
+    /** Group by title across all providers. A film available in three apps is one
+     * search term, but its three different links must stay attached to their apps. */
+    internal fun serviceLinks(
+        items: List<Item>, quick: Boolean = false,
+        request: (String) -> JSONObject = { JSONObject(get(it, quick = quick)) },
+    ): Map<String, String> {
+        val ask = items.filter { i -> SERVICES.any { it.pkg == i.pkg && it.movieProp.isNotEmpty() } }
+            .distinctBy { it.pkg + it.key }
+        val out = HashMap<String, String>()
+        val pending = ask.filter { i ->
+            val known = Links.known(i.pkg + i.key)
+            if (known != null) out[i.pkg + i.key] = known
+            known == null
+        }
+        for (batch in pending.groupBy { it.key }.values.chunked(50)) {
+            val group = batch.flatten()
+            runCatching { links(group, request) }.onSuccess { found ->
                 out += found
-                l.forEach { memo.put(it.pkg + it.key, found[it.key].orEmpty()) }
-            }.onFailure { Log.w(TAG, "no links: ${(it as? Refused)?.message ?: it.javaClass.simpleName}") }
+                Links.keep(group.associate { (it.pkg + it.key) to found[it.pkg + it.key].orEmpty() })
+            }.onFailure {
+                if (!quick) owed = owed + group
+                Log.w(TAG, "no links: ${if (it is Refused || it is Declined) it.message else it.javaClass.simpleName}")
+            }
         }
         return out.filterValues { it.isNotEmpty() }
     }
 
-    /**
-     * What Wikidata has said lately, "" for no link. It turns away an address that asks too often, and
-     * someone typing asks about the same titles over and over; Home needs its own links from it too.
-     */
-    private val memo = android.util.LruCache<String, String>(500)
+    /** Titles Wikidata wouldn't say anything about just now. */
+    @Volatile private var owed = emptyList<Item>()
+    val owing get() = owed.isNotEmpty()
+
+    /** Asks about them again. What's found is kept in [Links], where the cards look. */
+    fun askAgain() {
+        val items = owed
+        owed = emptyList()
+        serviceLinks(items)
+    }
 
     internal fun api(path: String, vararg q: Pair<String, String>, quick: Boolean = false): JSONObject {
         val query = (q.toList() + ("api_key" to Prefs.tmdbKey))
@@ -126,7 +169,7 @@ object Tmdb {
 
     private fun list(s: Service, movie: Boolean, since: String?): List<Item> {
         val q = mutableListOf(
-            "watch_region" to Prefs.region, "with_watch_providers" to s.provider.toString(),
+            "watch_region" to Prefs.region, "with_watch_providers" to providersOf(s.pkg).joinToString("|"),
             "sort_by" to "popularity.desc", "include_adult" to "false", "language" to Prefs.language,
         )
         if (since != null) q += (if (movie) "primary_release_date.gte" else "first_air_date.gte") to since
@@ -143,15 +186,17 @@ object Tmdb {
     }
 
     /** Asks Wikidata which of these titles it knows their service's own ID for: two requests, whatever the services. */
-    private fun links(items: List<Item>, quick: Boolean = false): Map<String, String> {
+    private fun links(items: List<Item>, request: (String) -> JSONObject): Map<String, String> {
         if (items.isEmpty()) return emptyMap()
         val wiki = "https://www.wikidata.org/w/api.php?format=json&action="
-        val search = items.joinToString("|") { "${if (it.movie) "P4947" else "P4983"}=${it.id}" }
-        val hits = JSONObject(get("${wiki}query&list=search&srlimit=50&srsearch=${URLEncoder.encode("haswbstatement:$search", "UTF-8")}", quick = quick))
+        val search = items.distinctBy { it.key }.joinToString("|") { "${if (it.movie) "P4947" else "P4983"}=${it.id}" }
+        // Wikidata turns a request down with a plain 200 and an error inside.
+        fun ask(url: String) = request(url).also { o -> o.optJSONObject("error")?.let { throw Declined(it.optString("code")) } }
+        val hits = ask("${wiki}query&list=search&srlimit=50&srsearch=${URLEncoder.encode("haswbstatement:$search", "UTF-8")}")
             .getJSONObject("query").getJSONArray("search")
         if (hits.length() == 0) return emptyMap()
         val ids = List(hits.length()) { hits.getJSONObject(it).getString("title") }.joinToString("|")
-        val ents = JSONObject(get("${wiki}wbgetentities&props=claims&ids=${URLEncoder.encode(ids, "UTF-8")}", quick = quick)).getJSONObject("entities")
+        val ents = ask("${wiki}wbgetentities&props=claims&ids=${URLEncoder.encode(ids, "UTF-8")}").getJSONObject("entities")
         val out = HashMap<String, String>()
         for (q in ents.keys()) {
             val c = ents.getJSONObject(q).optJSONObject("claims") ?: continue
@@ -161,7 +206,7 @@ object Tmdb {
                 val s = SERVICES.firstOrNull { s -> s.pkg == it.pkg } ?: continue
                 val mine = if (it.movie) movie == it.id.toString() else tv == it.id.toString()
                 if (!mine) continue
-                first(if (it.movie) s.movieProp else s.tvProp)?.let { v -> out[it.key] = s.link(it.movie, v) }
+                first(if (it.movie) s.movieProp else s.tvProp)?.let { v -> s.link(it.movie, v)?.let { url -> out[it.pkg + it.key] = url } }
             }
         }
         return out
@@ -192,25 +237,26 @@ object Tmdb {
     fun cached(ctx: Context): List<Item> = held
         ?: runCatching { fromJson(JSONArray(cacheFile(ctx).readText())) }.getOrDefault(emptyList()).also { if (it.isNotEmpty()) held = it }
 
-    fun stale(ctx: Context) = System.currentTimeMillis() - cacheFile(ctx).lastModified() > MAX_AGE_MS
+    fun stale(ctx: Context) = Passed.today(cacheFile(ctx).lastModified()) != Passed.today()
 
     /** Drops what's kept, after the key or the country changes. */
-    fun forget(ctx: Context) { held = null; cacheFile(ctx).delete() }
+    fun forget(ctx: Context) { held = null; cacheFile(ctx).delete(); Links.forget() }
 
     /** Fetches today's titles. One service failing doesn't lose the others. */
-    fun refresh(ctx: Context): List<Item>? {
+    fun refresh(ctx: Context, installed: Set<String>): List<Item>? {
         if (!on) return null
         val since = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(System.currentTimeMillis() - NEW_DAYS * 86_400_000L))
-        val all = ArrayList<Item>()
+        val candidates = ArrayList<Item>()
         for (s in SERVICES) {
+            if (s.pkg !in installed) continue
             runCatching {
                 val found = list(s, false, since) + list(s, true, since) + list(s, false, null) + list(s, true, null)
-                val one = found.distinctBy { it.key }
-                val ids = runCatching { links(one) }.getOrDefault(emptyMap())
-                one.mapTo(all) { Item(it.id, it.movie, it.title, it.isNew, it.pkg, it.backdrop, it.popularity, ids[it.key]) }
+                candidates += found.distinctBy { it.key }
             }.onFailure { Log.w(TAG, "couldn't load ${s.pkg}: ${it.javaClass.simpleName}") }
         }
-        if (all.isEmpty()) return null
+        if (candidates.isEmpty()) return null
+        val ids = serviceLinks(candidates)
+        val all = candidates.map { Item(it.id, it.movie, it.title, it.isNew, it.pkg, it.backdrop, it.popularity, ids[it.pkg + it.key]) }
         cacheFile(ctx).writeText(toJson(all).toString())
         held = all
         Log.i(TAG, "loaded ${all.size} titles, ${all.count { it.link != null }} with direct links")

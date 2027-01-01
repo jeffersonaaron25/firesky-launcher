@@ -9,6 +9,14 @@ put on a TV between releases (1.2.1, 1.2.2), which the next release always repla
 Before tagging a release, rename **Unreleased** to its version and date, like `## 1.2.0 - 2026-11-20`.
 The release workflow publishes that section as the release notes, and stops if it has none.
 
+## 1.17.0 - 2027-01-01
+
+- More varied picks, now with Disney+, Peacock and Paramount+
+- Connect a phone from the new icon beside the weather
+- Wake the TV from your phone
+- Explore titles and choose Less of this on your phone
+- Keep FireSky on your phone’s home screen for quick access
+
 ## 1.16.0 - 2026-12-31
 
 - Scan once to connect your phone to FireSky
