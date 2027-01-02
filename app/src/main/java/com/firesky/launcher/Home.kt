@@ -158,6 +158,12 @@ interface Actions {
     fun phone(open: Boolean) {}
     /** Installs the downloaded release, or looks for one. */
     fun update() {}
+    /** Looks again at what Fire TV allows FireSky. */
+    fun checkTv() {}
+    /** Puts the Home button service back, where setup gave FireSky leave to. */
+    fun repairHome() {}
+    /** One of Fire TV's own settings screens, by its Android action. */
+    fun system(action: String) {}
     /** Plays a title's trailer, for [c]'s page. */
     fun trailer(c: Card, link: String) {}
     /** The full-size picture for a title's page. Null leaves the card's own smaller one. */
@@ -165,7 +171,7 @@ interface Actions {
     /** Memory only. A rejected image is a known text choice, distinct from a cache miss. */
     fun cachedLogo(path: String): Logo = Logo.Unloaded
     /** A title's own lettering, from its TMDB [path]. Null keeps the name in type. */
-    suspend fun logo(path: String, cachedOnly: Boolean = false): ImageBitmap? = null
+    suspend fun logo(path: String): ImageBitmap? = null
 }
 
 /** Everything is laid out in the mock's 1280x720 design units and scaled to the screen. */
@@ -288,28 +294,6 @@ private fun handleKey(s: HomeState, act: Actions, e: KeyEvent, fm: FocusManager)
     }
     if (s.settings || s.managingPhones) return settingsKey(s, act, e)
     s.detail?.let { return detailKey(s, act, it, e) }
-    s.finishBy?.let { f ->
-        val now = System.currentTimeMillis()
-        when {
-            e.key == Key.Back || e.key == Key.Menu -> if (up) { s.finishBy = null; Sfx.back() }
-            e.key == Key.DirectionLeft || e.key == Key.DirectionRight -> if (!up) {
-                val i = f.index + if (e.key == Key.DirectionLeft) -1 else 1
-                if (i in f.times.indices) { f.choose(i, now); Sfx.move(i + 3) } else Sfx.edge()
-            }
-            e.key == Key.DirectionUp || e.key == Key.DirectionDown -> if (!up) {
-                if (f.cycle(now, previous = e.key == Key.DirectionUp)) Sfx.move(4) else Sfx.edge()
-            }
-            isOk(e) || (isPlay(e) && f.selected != null) -> if (!up) {
-                if (e.nativeKeyEvent.repeatCount == 0) f.armed = e.key
-            } else if (f.armed == e.key && !s.launchPending) {
-                f.armed = null
-                Sfx.select()
-                f.confirm(s, now, if (isOk(e)) s::showInfo else act::open)
-            }
-            isMedia(e) -> return false
-        }
-        return true
-    }
     s.menu?.let { return menuKey(s, act, it, e) }
     s.moving?.let { return moveKey(s, it, e) }
     if (s.panel) {
@@ -420,15 +404,11 @@ private fun pick(s: HomeState, act: Actions, m: TileMenu) {
     Sfx.select()
     when (m.items[s.menuIndex]) {
         MenuAct.MOVE -> s.moving = c.dockId
-        MenuAct.NOT_TONIGHT -> s.notTonight(c)
-        MenuAct.FINISH_BY -> {
-            s.moved = true
-            s.finishBy = FinishBy(s.choices(), System.currentTimeMillis())
-        }
+        MenuAct.SKIP_TONIGHT -> s.skipTonight(c)
         MenuAct.HIDE, MenuAct.HIDE_CARD, MenuAct.NOT_INTERESTED -> s.hide(c, s.after(c))
         MenuAct.RESET -> s.resetDock()
         MenuAct.AMAZON -> act.amazonHome()
-        MenuAct.FIRESKY -> { s.settingsIndex = 0; s.settings = true }
+        MenuAct.FIRESKY -> s.openSettings(SettingsPage.MAIN, act)
         MenuAct.ADD_DOCK -> c.pkg?.let(s::addToDock)
         MenuAct.UNDOCK -> { s.hide(c, null); s.toast = "${c.title} is out of the dock" }
         MenuAct.HIDE_APP -> c.pkg?.let(s::hideApp)
@@ -644,9 +624,6 @@ private fun Screen(s: HomeState, act: Actions) {
     }
     val minute by remember { derivedStateOf { tick.value * TICK_MS / 60_000 } }
     val now = remember(minute, s.backTick, s.settingsTick) { Calendar.getInstance() }
-    val chooser = s.finishBy
-    // Keep Home's real focus and scroll position, but leave only the chooser visible and readable.
-    val behind = if (chooser == null) Modifier else Modifier.clearAndSetSemantics {}.graphicsLayer { alpha = 0f }
     // Idle: after three minutes untouched, only the wallpaper and the time remain.
     LaunchedEffect(Unit) {
         while (true) {
@@ -767,15 +744,6 @@ private fun Screen(s: HomeState, act: Actions) {
     LaunchedEffect(s.idle, s.live) { s.live?.idle(s.idle) }
     LaunchedEffect(s.live) { s.live?.music(s.music) }
     LaunchedEffect(s.plain, s.settings, s.live) { s.live?.calm(s.plain && !s.settings) }
-    val choiceNow = if (chooser == null) 0L else remember(chooser, tick.value) { System.currentTimeMillis() }
-    val end = chooser?.selected?.let { (choiceNow + it.ms) / 60_000 * 60_000 }
-    // Moving through times costs no new scene until the remote settles.
-    val preview by produceState<Long?>(null, end) {
-        if (end != null) delay(180)
-        value = end
-    }
-    val skyTime = preview.takeIf { end != null }
-    LaunchedEffect(s.live, skyTime) { s.live?.preview(skyTime) }
 
     val rise = remember { Animatable(1f) }
     var riseFor by remember { mutableIntStateOf(s.wakeTick) }
@@ -821,10 +789,9 @@ private fun Screen(s: HomeState, act: Actions) {
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            val light = remember(now, skyTime) { skyTime?.let { Calendar.getInstance().apply { timeInMillis = it } } ?: now }
-            val hour = light.get(Calendar.HOUR_OF_DAY)
+            val hour = now.get(Calendar.HOUR_OF_DAY)
             Wallpaper(
-                Landscape.keyFor(hour, light.get(Calendar.MINUTE)), paintColour,
+                Landscape.keyFor(hour, now.get(Calendar.MINUTE)), paintColour,
                 if (hour >= 23 || hour < 5) .8f else 1f, motion, s.idle,
             )
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent, .48f to Color.Transparent, 1f to Color.Black.copy(alpha = .78f))))
@@ -837,7 +804,7 @@ private fun Screen(s: HomeState, act: Actions) {
         val statusWidth = remember { mutableIntStateOf(0) }
         Status(
             s, wx, phone, now, motion, ::req, { select(it.key); s.focusAt = it.key },
-            behind.align(Alignment.TopEnd).padding(top = z.d(42), end = z.d(60))
+            Modifier.align(Alignment.TopEnd).padding(top = z.d(42), end = z.d(60))
                 .onSizeChanged { statusWidth.intValue = it.width }
                 .rising(200f, always = true).graphicsLayer { alpha = statusAlpha },
         )
@@ -855,7 +822,7 @@ private fun Screen(s: HomeState, act: Actions) {
 
         if (s.offerGuide) GuideInvitation(s, focused, firstKey, statusWidth, Modifier.rising(200f))
 
-        if (chooser == null) Box(Modifier.offset(z.d(72), z.d(176)).graphicsLayer { alpha = ui }.rising(300f)) { Hero(hero, s, now.timeInMillis, motion) }
+        Box(Modifier.offset(z.d(72), z.d(176)).graphicsLayer { alpha = ui }.rising(300f)) { Hero(hero, s, now.timeInMillis, motion) }
         if (briefA > 0f) (s.brief ?: lastBrief)?.let { b ->
             val action = s.nextAction(tonight.firstOrNull())
             Box(Modifier.offset(z.d(72), z.d(176)).rising(300f, always = true).graphicsLayer { alpha = briefA }) {
@@ -881,7 +848,7 @@ private fun Screen(s: HomeState, act: Actions) {
             val extra = if (sweep != null && !more) (s.expectCards - tonight.size).coerceAtLeast(0) else 0
             Shelf(
                 tonight, extra, s.loading, s.browseCount, more, { s.thumbs[it] },
-                behind
+                Modifier
                     .offset(z.d(ROW_X), z.d(424))
                     .wrapContentWidth(Alignment.Start, unbounded = true)
                     .offset { IntOffset(-slide.value.roundToInt(), 0) }
@@ -903,7 +870,7 @@ private fun Screen(s: HomeState, act: Actions) {
 
         Dock(
             dock, s, tile, sweep, ::req,
-            behind.align(Alignment.BottomCenter).padding(bottom = z.d(38)).rising(540f)
+            Modifier.align(Alignment.BottomCenter).padding(bottom = z.d(38)).rising(540f)
                 .graphicsLayer {
                     alpha = ui * dockA.value
                     translationY = z.px(100f) * drop
@@ -912,7 +879,6 @@ private fun Screen(s: HomeState, act: Actions) {
         )
 
         if (s.allApps) AllApps(s, act, allTile)
-        if (chooser != null && s.detail == null) FinishByScreen(s, chooser, choiceNow, act)
         Menu(s)
         Panel(s)
         DetailLayer(s, act)
@@ -920,7 +886,6 @@ private fun Screen(s: HomeState, act: Actions) {
         // Last, so a message sent from All apps or the settings is seen above them, and down at the
         // edge there, clear of their rows.
         val toastBottom = when {
-            chooser != null -> 210
             s.settings || s.allApps -> 18
             s.canUndo -> 126
             else -> 130
@@ -1096,7 +1061,7 @@ private fun Hero(hero: State<Card?>, s: HomeState, now: Long, motion: Boolean) {
                 }
                 Box(Modifier.height(z.d(108)).widthIn(max = z.d(1130)), contentAlignment = Alignment.CenterStart) { T(card.title, 72f, 600, spacing = -.03f) }
                 // Only for titles you haven't started: a show you're midway through has its own time left.
-                // A new episode has a length of its own, as Finish by and its page say.
+                // A new episode has a length of its own, as its page says.
                 val timing = s.episodeTiming(card, now)
                     ?: card.takeIf { it.kind == Kind.TITLE }?.let(s::infoFor)?.let { Details.onHome(it, now) }
                 // The service is already named above. Keep the space below for viewing time.

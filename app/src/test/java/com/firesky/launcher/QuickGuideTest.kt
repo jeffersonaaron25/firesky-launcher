@@ -91,7 +91,7 @@ class QuickGuideTest {
         expect("Hold Menu", 0)
         expect("Hold")
         // Each line stays a single line, so the page can be taken in at a glance.
-        val lines = listOf("Press OK again to watch, or move right to save or rate it.", "Holding OK works too. Try Finish by or Not tonight.",
+        val lines = listOf("Press OK again to watch, or move right to save or rate it.", "Holding OK works too. Try Skip tonight on a suggestion.",
             "Some services open the title page or the app instead.").map { rule.onAllNodesWithText(it).fetchSemanticsNodes().single().size.height }
         assertEquals("A line wraps: $lines", 1, lines.toSet().size)
         rule.onAllNodesWithContentDescription("Play/Pause").assertCountEquals(1)
@@ -104,16 +104,16 @@ class QuickGuideTest {
         expect(invite, 0)
         state.value = start(); settle()
         expect(invite, 0)
+        s.openSettings(SettingsPage.ABOUT, act)
         val index = settingRows(s, act).indexOfFirst { it.label == invite }
         assertTrue(index >= 0)
-        s.settingsIndex = index
-        s.settings = true; settle()
+        s.settingsIndex = index; settle()
         press(Key.DirectionCenter)
         expect("Done")
         press(Key.Back)
         assertTrue(s.settings)
         assertEquals(index, s.settingsIndex)
-        press(Key.Back)
+        repeat(2) { press(Key.Back) }
         expect(invite, 0)
     }
 

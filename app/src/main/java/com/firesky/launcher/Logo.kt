@@ -8,7 +8,7 @@ sealed interface Logo {
     class Ready(val image: ImageBitmap) : Logo
 }
 
-/** Shared by Info and Finish by. Only decoded results enter the cache, so an absent
+/** Only decoded results enter the cache, so an absent
  * file can still be found later. Keep disk and bitmap work outside the lock. */
 internal class LogoCache {
     private val entries = object : LinkedHashMap<String, Logo>(16, .75f, true) {

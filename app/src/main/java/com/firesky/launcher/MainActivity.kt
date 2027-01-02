@@ -160,6 +160,8 @@ class MainActivity : ComponentActivity(), Actions {
         s.wx = Weather.cached(this)
         lifecycleScope.launch { snapshotFlow { s.wx }.collect { briefWeather() } }
         setContent { Home(s, this) }
+        // Without a TMDB key nothing below runs, and what an old one brought still has to go in time.
+        lifecycleScope.launch(Dispatchers.IO) { delay(UPKEEP_AFTER_MS); Upkeep.sweep(applicationContext) }
         // Netflix tells Fire TV what you're watching when it likes, often just after you leave it.
         Watching.changed = { runOnUiThread { lifecycleScope.launch { loadWatching() } } }
         Resume.changed = { runOnUiThread { if (SystemClock.uptimeMillis() < resumeUntil) lifecycleScope.launch { loadWatching() } } }
@@ -260,7 +262,8 @@ class MainActivity : ComponentActivity(), Actions {
         HomeKey.front = true
         HomeKey.visiting = false
         HomeKey.mark("resumed")
-        s.homeReady = android.provider.Settings.Secure.getString(contentResolver, "enabled_accessibility_services")?.contains("$packageName/") == true
+        Repair.finish(this)
+        checkTv()
         lifecycleScope.launch {
             val r = withContext(Dispatchers.IO) { Updater.check(this@MainActivity) }
             if (r != null) s.update = r
@@ -407,21 +410,18 @@ class MainActivity : ComponentActivity(), Actions {
         landing = false
         main.removeCallbacks(landAnyway)
         leftAt = s.focusAt
-        leftPlain = s.plain && !leavingChooser
+        leftPlain = s.plain
         // The picture for next time is taken once Android has been told this screen has stepped
         // aside, so the app that's opening isn't kept waiting while it's made.
-        // A future sky and the chooser must never become the next instant Home picture.
-        if (leavingChooser || s.finishBy != null || s.brief != null) {
+        // The brief must never become the next instant Home picture.
+        if (s.brief != null) {
             Backdrop.home = null
             Backdrop.shape = null
         } else main.post(snapNow)
-        leavingChooser = false
-        s.finishBy = null
         s.live?.pause()
     }
 
     private val snapNow = Runnable { snap() }
-    private var leavingChooser = false
 
     /**
      * Keeps a picture of the home screen to put up the moment Home is pressed, so it's there at once
@@ -643,6 +643,13 @@ class MainActivity : ComponentActivity(), Actions {
                 s.saved.keys.take(HomeState.MAX_CARDS).forEach { listed += "t-$it" }
                 s.thumbs.keys.filter { it.startsWith("t-title:") && it !in listed }.forEach { s.thumbs.remove(it); s.hues.remove(it) }
             }
+            // Once a day, and last: what TMDB's terms ask of anything kept for a long time.
+            if (Prefs.chosen(UPKEEP_DAY) != Passed.today().toString()) {
+                Prefs.set(UPKEEP_DAY, Passed.today().toString())
+                Upkeep.sweep(ctx)
+                val mine = withContext(Dispatchers.Main) { s.mine() }
+                Upkeep.renew(ctx, mine) { key, now -> runOnUiThread { s.renewed(key, now) } }
+            }
             // Wikidata turned some titles down. In a minute it answers again, and the cards find their links.
             if (Tmdb.owing && linksJob?.isActive != true) linksJob = lifecycleScope.launch(Dispatchers.IO) { delay(LINKS_AFTER_MS); Tmdb.askAgain() }
             val title = s.kodi?.title ?: return@launch
@@ -673,9 +680,6 @@ class MainActivity : ComponentActivity(), Actions {
 
     /** Lettering read recently, so going back to a page doesn't read it again. */
     private val logos = LogoCache()
-    /** Finish by reads one at a time. Only from disk: a download has no time limit, and behind one
-     * that's stuck, no title there would get its lettering. */
-    private val logoReader = Dispatchers.IO.limitedParallelism(1)
 
     override fun cachedLogo(path: String) = logos[path]
 
@@ -685,16 +689,13 @@ class MainActivity : ComponentActivity(), Actions {
      * A title's lettering, kept clear so it sits on the picture. Lettering that's mostly dark would
      * vanish against the dark side of the page, so that keeps the name in type instead.
      */
-    override suspend fun logo(path: String, cachedOnly: Boolean): ImageBitmap? = withContext(if (cachedOnly) logoReader else Dispatchers.IO) {
+    override suspend fun logo(path: String): ImageBitmap? = withContext(Dispatchers.IO) {
         when (val logo = logos[path]) {
             is Logo.Ready -> return@withContext logo.image
             Logo.Text -> return@withContext null
             Logo.Unloaded -> Unit
         }
-        // The chooser can run before prefetch finishes. A miss mustn't block the title page later.
-        val file = if (cachedOnly) Tmdb.cachedArt(this@MainActivity, logoName(path))
-            else Tmdb.fetch(this@MainActivity, LOGO_URL + path, logoName(path))
-        if (file == null) return@withContext null
+        val file = Tmdb.fetch(this@MainActivity, LOGO_URL + path, logoName(path)) ?: return@withContext null
         val got = runCatching { BitmapFactory.decodeFile(file.path) }.getOrNull()
             ?.takeIf { Tmdb.light(it) }?.asImageBitmap()
         logos[path] = got
@@ -775,9 +776,7 @@ class MainActivity : ComponentActivity(), Actions {
 
     /** Straight into the app: its own screen appears over this one as it starts. */
     private fun leave(c: Card, trailer: Boolean = false, go: () -> Boolean) {
-        val fromChooser = s.finishBy != null
         opened = s.tryLaunch(c, trailer, go)
-        leavingChooser = opened && fromChooser
         if (!opened) return
         // Some things, like switching input, may never take this screen away.
         lifecycleScope.launch {
@@ -795,7 +794,7 @@ class MainActivity : ComponentActivity(), Actions {
             Kind.ALL -> s.allApps = true
             Kind.WEATHER -> s.panel = true
             Kind.PHONE -> s.openPhones()
-            Kind.SETUP -> s.guide = true
+            Kind.SETUP -> if (s.tv.repair) repairHome() else s.guide = true
             Kind.UPDATE -> update()
         }
     }
@@ -850,6 +849,21 @@ class MainActivity : ComponentActivity(), Actions {
         }
     }
 
+    override fun checkTv() {
+        s.tv = TvCheck.of(this)
+        s.homeReady = s.tv.home
+    }
+
+    override fun repairHome() {
+        val done = Repair.home(this)
+        checkTv()
+        s.toast = if (done) "The Home button opens FireSky again" else "Fire TV didn't allow that. The setup from a computer can do it"
+    }
+
+    override fun system(action: String) {
+        if (!HomeKey.openSystem(this, action)) s.toast = "Couldn't open that screen"
+    }
+
     override fun amazonHome() {
         if (!HomeKey.openAmazonHome(this)) s.toast = "Couldn't open Amazon home"
     }
@@ -861,6 +875,8 @@ class MainActivity : ComponentActivity(), Actions {
         /** Room around the clock for its glow and the weather chip growing when selected. */
         const val PAD = 24
         const val RESUME_GRACE_MS = 2000L
+        const val UPKEEP_DAY = "upkeep.day"
+        const val UPKEEP_AFTER_MS = 90_000L
         const val SETTLE_FRAMES = 6
         /** How long after the last thing you said about a title the picks are learned again. */
         const val RELEARN_AFTER_MS = 20_000L

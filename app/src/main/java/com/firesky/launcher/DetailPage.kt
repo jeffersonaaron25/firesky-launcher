@@ -157,11 +157,7 @@ fun detailKey(s: HomeState, act: Actions, d: Detail, e: KeyEvent): Boolean {
             Sfx.select()
             when (if (isPlay(e)) DetailAct.PLAY else d.selected) {
                 // Keep this page and its selection until the provider accepts the launch.
-                DetailAct.PLAY -> {
-                    val chooser = s.finishBy
-                    if (chooser != null) chooser.confirm(s, System.currentTimeMillis(), act::open)
-                    else act.open(d.card)
-                }
+                DetailAct.PLAY -> act.open(d.card)
                 // The page stays, so Back from the trailer comes back to it.
                 DetailAct.TRAILER -> d.info.trailerLink?.let { act.trailer(d.card, it) }
                 DetailAct.SAVE -> s.toggleSaved(d.card)
@@ -200,7 +196,7 @@ fun DetailLayer(s: HomeState, act: Actions) {
     AnimatedVisibility(d != null, enter = fadeIn(tween(260)), exit = fadeOut(tween(200))) {
         val p = d ?: last ?: return@AnimatedVisibility
         val art by produceState(s.thumbs[p.card.key], p.card.key) { act.art(p.card)?.let { value = it } }
-        // Lettering already read is there from the first frame, as it was in Finish by.
+        // Lettering already read is there from the first frame.
         val path = p.info.logo
         val logo by key(path) {
             val known = remember { path?.let(act::cachedLogo) ?: Logo.Text }

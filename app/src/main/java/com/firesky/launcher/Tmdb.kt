@@ -242,6 +242,12 @@ object Tmdb {
     /** Drops what's kept, after the key or the country changes. */
     fun forget(ctx: Context) { held = null; cacheFile(ctx).delete(); Links.forget() }
 
+    /** The day's list is replaced whole, so its age is the file's. Pictures too. */
+    fun expire(ctx: Context, before: Long) {
+        if (cacheFile(ctx).lastModified() in 1 until before) { held = null; cacheFile(ctx).delete() }
+        artDir(ctx).listFiles()?.filter { it.lastModified() < before }?.forEach { it.delete() }
+    }
+
     /** Fetches today's titles. One service failing doesn't lose the others. */
     fun refresh(ctx: Context, installed: Set<String>): List<Item>? {
         if (!on) return null

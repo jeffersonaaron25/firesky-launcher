@@ -233,6 +233,9 @@ async function test(browser) {
   await page.getByText('Connected', {exact:true}).waitFor();
   assert.equal(page.url(), site);
   const input = page.getByRole('searchbox');
+  // TMDB and JustWatch ask to be named where their data is shown.
+  await page.getByText(/Where to watch comes from JustWatch.*not endorsed, certified, or otherwise approved by TMDB/).waitFor();
+  await page.getByRole('img',{name:'TMDB'}).waitFor();
   await page.locator('#shortcuts img').waitFor();
   await page.locator('#shortcuts button').click();
   await page.locator('#show').click();

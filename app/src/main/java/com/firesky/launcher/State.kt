@@ -94,7 +94,7 @@ internal class Playback(
 }
 
 enum class MenuAct(val label: String) {
-    FINISH_BY("Finish by…"), NOT_TONIGHT("Not tonight"),
+    SKIP_TONIGHT("Skip tonight"),
     MOVE("Move"), HIDE("Hide"), HIDE_CARD("Hide this"), RESET("Reset the dock"), AMAZON("Amazon home"), FIRESKY("FireSky settings"),
     ADD_DOCK("Add to dock"), UNDOCK("Remove from dock"), HIDE_APP("Hide from All apps"),
     NOT_INTERESTED("Not interested")
@@ -174,9 +174,36 @@ class HomeState {
             }
             if (updated != saved) keepSaved(updated)
         }
-    /** FireSky's own settings, and the line selected in them. */
+    /** FireSky's own settings, the page of them that's open, and the line selected in it. */
     var settings by mutableStateOf(false)
+    var settingsPage by mutableStateOf(SettingsPage.MAIN)
+        private set
     var settingsIndex by mutableIntStateOf(0)
+    private var mainIndex = 0
+    var credits by mutableStateOf(false)
+    /** What Fire TV allows FireSky, looked at on coming home and when the settings open. */
+    var tv by mutableStateOf(TvCheck())
+
+    fun openSettings(page: SettingsPage, act: Actions) {
+        if (page == SettingsPage.MAIN) mainIndex = 0 else if (settingsPage == SettingsPage.MAIN) mainIndex = settingsIndex
+        settingsPage = page
+        settingsIndex = 0
+        settings = true
+        if (page == SettingsPage.MAIN || page == SettingsPage.CHECK) act.checkTv()
+    }
+
+    /** Back: from a page to the line that opened it, and from there to Home. */
+    fun leaveSettingsPage() {
+        if (settingsPage == SettingsPage.MAIN) return closeSettings()
+        settingsPage = SettingsPage.MAIN
+        settingsIndex = mainIndex
+    }
+
+    fun closeSettings() {
+        settings = false
+        credits = false
+    }
+
     /** Bumped when a setting changes, so whatever shows it is drawn again. */
     var settingsTick by mutableIntStateOf(0)
     /** The phone panel is up, over FireSky's settings or straight over Home. */
@@ -226,7 +253,6 @@ class HomeState {
     /** A newer release, downloaded and waiting for you to say install. */
     var update by mutableStateOf<Updater.Ready?>(null)
     var menu by mutableStateOf<TileMenu?>(null)
-    internal var finishBy by mutableStateOf<FinishBy?>(null)
     var menuIndex by mutableIntStateOf(0)
     /** The press that opened the menu is still down; its release mustn't pick anything. */
     var menuArmed = false
@@ -332,7 +358,37 @@ class HomeState {
         toast = "${app(pkg)?.label ?: "It"} hidden. FireSky settings can show it again"
     }
 
-    fun showHiddenApps() { hiddenApps = emptySet(); layout?.apps = hiddenApps }
+    /** Something you've hidden: an app, an input in the dock, or a card in the row. */
+    class HiddenItem(val id: String, val name: String, val what: String, internal val kind: Kind)
+
+    /** Each thing that's hidden, by name, so one can come back without the rest. */
+    fun hiddenItems(): List<HiddenItem> {
+        val apps = hiddenApps.mapNotNull { pkg -> app(pkg)?.let { HiddenItem(pkg, it.label, "App", Kind.APP) } }
+        val ports = hidden.mapNotNull { id -> id.removePrefix("hdmi-").takeIf { it != id }?.toIntOrNull()?.let { port ->
+            HiddenItem(id, hdmi.devices.firstOrNull { it.port == port }?.name ?: "HDMI $port", "Input", Kind.HDMI)
+        } }
+        val cards = hiddenCards.mapNotNull { id ->
+            val kind = id.substringBefore(':')
+            val what = when (kind) {
+                "title" -> "Not interested"; "usual" -> "Usually now"; "new" -> "New episode"; "watch", "kodi" -> "Continue"
+                // A bare position is gone by itself within hours.
+                else -> return@mapNotNull null
+            }
+            val name = (if (kind == "usual") app(id.substringAfter(':'))?.label ?: return@mapNotNull null else hiddenName(id) ?: details[id]?.title)
+            HiddenItem(id, name ?: if (kind == "title") "A film or show" else "An unfinished title", what, Kind.TITLE)
+        }
+        return listOf(ports, apps, cards).flatMap { l -> l.sortedBy { it.name.lowercase() } }
+    }
+
+    fun bringBack(h: HiddenItem) {
+        when (h.kind) {
+            Kind.APP -> { hiddenApps = hiddenApps - h.id; layout?.apps = hiddenApps }
+            Kind.HDMI -> { hidden = hidden - h.id; layout?.hidden = hidden }
+            else -> { setHidden(h.id, "", false); if (h.id.startsWith("title:")) relearn() }
+        }
+        settingsIndex = settingsIndex.coerceIn(0, hiddenItems().size)
+        toast = "${h.name} is back"
+    }
 
     fun app(pkg: String?) = apps.firstOrNull { it.pkg == pkg }
     /** Keep the original PlayStation id and all existing saved positions. Other inputs
@@ -361,8 +417,7 @@ class HomeState {
         closePhones()
         if (idle) return
         endUndo()
-        if (finishBy == null) beforeIdle?.invoke()
-        finishBy = null
+        beforeIdle?.invoke()
         idle = true
         brief = null
     }
@@ -421,17 +476,16 @@ class HomeState {
         layout?.saved = titles
     }
 
-    /** Keep one featured suggestion. Right reveals saved titles before the rest of discovery.
-     * Finish by instead gives saved films first refusal after Continue and new episodes. */
+    /** Keep one featured suggestion. Right reveals saved titles before the rest of discovery. */
     fun tonight(
-        limit: Int = rowLimit,
-        savedFirst: Boolean = false,
+        limit: Int = MAX_CARDS,
         hasArt: (String) -> Boolean = { "t-$it" in thumbs },
     ): List<Card> {
         settingsTick
         val out = mutableListOf<Card>()
         // Until Home opens FireSky, the first thing here says how.
-        if (!homeReady) out += Card("t-setup", Kind.SETUP, null, "Finish setting up", "Finish setup", "Make the Home button open FireSky", SKY)
+        if (!homeReady) out += if (tv.repair) Card("t-setup", Kind.SETUP, null, "Home button", "Restore Home", "Press OK to make the Home button open FireSky again", SKY)
+            else Card("t-setup", Kind.SETUP, null, "Finish setting up", "Finish setup", "Make the Home button open FireSky", SKY)
         // What it brings shows while the card is selected; a release without notes just says it's ready.
         update?.let {
             out += if (it.notes.isEmpty()) Card("t-update", Kind.UPDATE, null, "Update", "FireSky ${it.version}", "Ready to install · OK to update", SKY)
@@ -544,7 +598,7 @@ class HomeState {
             Card("t-${t.key}", Kind.TITLE, t.pkg, if (t.isNew) "New" else "Trending", t.title, "", hues["t-${t.key}"] ?: a.hue, hideId = t.key, link = t.link ?: Links.to(t.pkg, t.key),
                 reasonId = if (t.isNew) "new" else "trending", subject = if (t.isNew) "New releases" else "Trending titles")
         }
-        val featured = if (savedFirst) null else suggestions.firstOrNull()
+        val featured = suggestions.firstOrNull()
         return buildList {
             addAll(mine)
             if (featured != null) add(bookmarks[featured.hideId] ?: featured)
@@ -646,14 +700,14 @@ class HomeState {
             c.dockId == "settings" -> listOf(MenuAct.FIRESKY, MenuAct.MOVE, MenuAct.AMAZON)
             c.dockId == "all" -> listOf(MenuAct.MOVE)
             c.dockId != null -> listOf(MenuAct.MOVE, MenuAct.HIDE)
-            c.hideId?.startsWith("title:") == true -> listOf(MenuAct.NOT_TONIGHT, MenuAct.NOT_INTERESTED)
+            c.hideId?.startsWith("title:") == true -> listOf(MenuAct.SKIP_TONIGHT, MenuAct.NOT_INTERESTED)
             c.continuing && c.hasTitle && !c.unstartedEpisode && c.hideId != null ->
-                listOf(MenuAct.NOT_TONIGHT, MenuAct.HIDE_CARD)
+                listOf(MenuAct.SKIP_TONIGHT, MenuAct.HIDE_CARD)
             c.hideId != null -> listOf(MenuAct.HIDE_CARD)
             else -> return
         } + if (c.dockId != null && edited && !c.key.startsWith("all-")) listOf(MenuAct.RESET) else emptyList()
         menuIndex = 0; menuArmed = false
-        menu = TileMenu(c, if (c.hasTitle) listOf(MenuAct.FINISH_BY) + items else items)
+        menu = TileMenu(c, items)
     }
 
     /** Moves a dock tile one place along. */
@@ -669,7 +723,7 @@ class HomeState {
     }
 
     /** A one-night choice never goes into the hidden list or the taste profile. */
-    fun notTonight(c: Card) {
+    fun skipTonight(c: Card) {
         val id = c.hideId?.takeIf { it.startsWith("title:") || c.continuing } ?: return
         replacing(c) {
             skipped = skippedToday + id
@@ -731,7 +785,7 @@ class HomeState {
         else {
             hidden = hidden + id
             layout?.hidden = hidden
-            toast = if (c.kind == Kind.HDMI) "${c.title} hidden · Reset the dock to bring it back" else "${c.title} moved to All apps"
+            toast = if (c.kind == Kind.HDMI) "${c.title} hidden. FireSky settings can bring it back" else "${c.title} moved to All apps"
         }
         focus(next)
     }
@@ -742,7 +796,22 @@ class HomeState {
         if (hide) unsave(id)
         hiddenCards = if (hide) hiddenCards + id else hiddenCards - id
         layout?.cards = hiddenCards
-        if (id.startsWith("title:")) layout?.name(id, title.takeIf { hide })
+        // By name, so the settings can offer it back. A bare position has none, and is gone within hours.
+        if (!id.startsWith("resume:")) layout?.name(id, title.takeIf { hide && it.isNotBlank() })
+    }
+
+    /** The titles you chose yourself, whose words FireSky keeps. */
+    internal fun mine(): Set<String> = saved.keys + saidCards + hiddenCards.filter { it.startsWith("title:") && hiddenName(it) != null }
+
+    /** What TMDB says now about one of them, or null when its words have been kept for as long as they may be. */
+    internal fun renewed(key: String, now: Upkeep.Renewed?) {
+        saved[key]?.let { t ->
+            val film = key.startsWith("title:m")
+            val next = if (now == null) t.copy(title = if (film) "A saved film" else "A saved show", backdrop = null, minutes = 0)
+                else t.copy(title = now.title, backdrop = now.backdrop ?: t.backdrop, minutes = now.minutes.takeIf { it > 0 } ?: t.minutes)
+            if (next != t) keepSaved(saved + (key to next))
+        }
+        if (key in hiddenCards) layout?.name(key, now?.title)
     }
 
     internal fun rate(key: String, title: String, pkg: String, liked: Boolean?) {
@@ -772,31 +841,11 @@ class HomeState {
     /** You've seen [c]'s title somewhere else, and [liked] it or not. It leaves the row and the picks learn from it. */
     fun seenIt(c: Card, liked: Boolean) {
         val key = c.hideId?.takeIf { it.startsWith("title:") } ?: return
-        val chooser = finishBy != null
         detail = null
-        finishBy = null
-        fun say() {
+        replacing(c) {
             rate(key, c.title, c.pkg.orEmpty(), liked)
             toast = if (liked) "Noted: you liked ${c.title}" else "Noted: ${c.title} wasn't for you"
         }
-        if (!chooser) {
-            replacing(c, ::say)
-            relearn()
-            return
-        }
-        // The chooser can reach a title beyond Home's first eight. Find the next
-        // Home tile before removing the rated title, including those deeper matches.
-        rowLimit = MAX_CHOICES
-        val next = after(c)
-        say()
-        val row = tonight()
-        val at = row.indexOfFirst { it.key == next }
-        val shown = if (browsing) browseCount else row.atHome().size
-        // Keep the normal row size unless the next tile needs more room.
-        if (at < MAX_CARDS) rowLimit = MAX_CARDS
-        if (at >= shown) browseCount = maxOf(MAX_CARDS, at + 1)
-        moved = true
-        if (at >= 0) reveal = Reveal(row[at].key) else focus(next)
         relearn()
     }
 
@@ -830,8 +879,6 @@ class HomeState {
     var focusAt: String? = null
     /** The dock and the Tonight row as they're shown, so the key handler needn't work them out on every press. */
     var rows: List<List<Card>> = emptyList()
-    /** Only the cards in [rows] are drawn, focusable or counted as seen. */
-    private var rowLimit by mutableIntStateOf(MAX_CARDS)
     var browseCount by mutableIntStateOf(0)
         private set
     val browsing get() = browseCount > 0
@@ -867,7 +914,6 @@ class HomeState {
         if (current in gone) pick?.let { focusNow(it) }
         if (shelfAt in gone) shelfAt = pick
         browseCount = 0
-        rowLimit = MAX_CARDS
     }
 
     /** Where you last were in the Tonight row and in the dock, for coming back to it. */
@@ -903,11 +949,9 @@ class HomeState {
         closePhones()
         endUndo()
         playDown = null
-        finishBy = null
         stopFollowing()
         reveal = null
         browseCount = 0
-        rowLimit = MAX_CARDS
         // The dock and row scroll back to the start. Up and Down must start fresh there too.
         dockAt = null
         shelfAt = null
@@ -915,7 +959,7 @@ class HomeState {
         idle = false
         panel = false
         // FireSky's own settings and its setup guide too: Home always means the home screen.
-        settings = false
+        closeSettings()
         guide = false
         quickGuide = false
         detail = null
@@ -949,10 +993,7 @@ class HomeState {
         // Back from YouTube goes to the same trailer button. Only a successful watch closes the page.
         if (!trailer) {
             // Play from the dock leaves the dock selected, even though it opens a title.
-            returning = c.takeIf { (it.key == current || finishBy != null) && (it.continuing || it.kind == Kind.TITLE) }
-            // Finish by can play a different visible title without ever moving Home's focus.
-            if (finishBy != null) focusNow(c.key)
-            finishBy = null
+            returning = c.takeIf { it.key == current && (it.continuing || it.kind == Kind.TITLE) }
             detail = null
             if (c.continuing) Passed.opened(c.progressId) else if (c.kind == Kind.TITLE) Passed.opened(c.hideId)
         }
@@ -960,7 +1001,7 @@ class HomeState {
     }
 
     /** Nothing is open over the home screen. */
-    val plain get() = brief == null && !idle && !allApps && !panel && !managingPhones && !quickGuide && detail == null && menu == null && moving == null && finishBy == null
+    val plain get() = brief == null && !idle && !allApps && !panel && !managingPhones && !quickGuide && detail == null && menu == null && moving == null
 
     /** The first card: where Home and waking put you. */
     fun first(): String? = (tonight().firstOrNull() ?: dock().firstOrNull())?.key

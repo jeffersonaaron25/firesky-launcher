@@ -39,7 +39,7 @@ private val ink = Color(0xFF101427)
 
 internal val HomeState.onHome get() = plain && brief == null && !settings && !guide && phoneUrl == null
 
-/** Only offer unused directions at the first tile. Back still folds More or undoes Not tonight. */
+/** Only offer unused directions at the first tile. Back still folds More or undoes Skip tonight. */
 internal fun HomeState.inviteAt(key: String?, first: String?) =
     offerGuide && homeReady && onHome && !browsing && !canUndo && key != null && key == first
 
@@ -99,7 +99,7 @@ internal fun QuickGuide(fromHome: Boolean, glance: Boolean) {
             GuideRow(mint, "Play or resume",
                 "Some services open the title page or the app instead.", RemoteSymbol.PLAY_PAUSE)
             GuideRow(lilac, "See options for a tile",
-                "Holding OK works too. Try Finish by or Not tonight.", RemoteSymbol.MENU)
+                "Holding OK works too. Try Skip tonight on a suggestion.", RemoteSymbol.MENU)
             if (glance) GuideRow(lilac, "Open Glance while watching",
                 "Check the time and weather, or switch apps.", RemoteSymbol.MENU, hold = true)
         }

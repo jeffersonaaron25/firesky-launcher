@@ -269,6 +269,8 @@ object Picks {
 
     fun forget(ctx: Context) { drop(); file(ctx).delete() }
 
+    fun expire(ctx: Context, before: Long) { if (file(ctx).lastModified() in 1 until before) forget(ctx) }
+
     /** Back to the picks as kept, after trying out a pretend history. */
     fun drop() { held = null; trial = false }
 

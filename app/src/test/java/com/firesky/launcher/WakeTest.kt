@@ -144,4 +144,12 @@ class WakeTest {
         assertEquals(0, tries)
         assertEquals(1, lifted)
     }
+
+    /** Newer Fire TVs keep the log that says what woke them from apps. */
+    @Test fun aWakeWithoutAReasonLeavesAConsolesPictureAlone() {
+        assertEquals(QuietWake.CONSOLE, quietWake(inputs = true, sinceInput = 400))
+        assertEquals(QuietWake.LOOK, quietWake(inputs = true, sinceInput = 60_000))
+        // A stick has no inputs, so there's nothing to wait for.
+        assertEquals(QuietWake.GO, quietWake(inputs = false, sinceInput = 60_000))
+    }
 }

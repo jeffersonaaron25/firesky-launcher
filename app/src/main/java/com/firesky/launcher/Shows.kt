@@ -26,6 +26,12 @@ object Shows {
     @Synchronized
     private fun all(ctx: Context): JSONObject = runCatching { JSONObject(file(ctx).readText()) }.getOrDefault(JSONObject())
 
+    @Synchronized
+    fun expire(ctx: Context, before: Long) {
+        val a = all(ctx)
+        if (Upkeep.expire(a, before)) file(ctx).writeText(a.toString())
+    }
+
     fun cached(ctx: Context, title: String): Info? = all(ctx).optJSONObject(title)?.let(::parse)
 
     /** Fetches what's stale, off the main thread. Returns what it has for [title], if anything. */

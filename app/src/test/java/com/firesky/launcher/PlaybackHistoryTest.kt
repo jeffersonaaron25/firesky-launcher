@@ -114,7 +114,7 @@ class PlaybackHistoryTest {
         assertEquals(listOf("Tide 2", YOUTUBE), s.tonight().atHome().map { it.title })
         assertEquals(4, s.tonight().size)
         val c = s.tonight().first()
-        s.notTonight(c)
+        s.skipTonight(c)
         assertEquals("Tide 1", s.tonight().first().title)
         assertTrue(s.hiddenCards.isEmpty())
         s.undoTonight()

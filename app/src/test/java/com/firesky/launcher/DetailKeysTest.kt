@@ -48,7 +48,7 @@ class DetailKeysTest {
         override fun trailer(c: Card, link: String) {
             s.tryLaunch(c, trailer = true) { trailers += link; true }
         }
-        override suspend fun logo(path: String, cachedOnly: Boolean) = if (path == "/l1.png") android.graphics.Bitmap.createBitmap(500, 100, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap() else null
+        override suspend fun logo(path: String) = if (path == "/l1.png") android.graphics.Bitmap.createBitmap(500, 100, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap() else null
     }
 
     private fun app(pkg: String, label: String) = AppEntry(pkg, label, Intent(), null, null, Color(0xFF808080))
@@ -476,7 +476,7 @@ class DetailKeysTest {
     @Test fun theOptionsMenuKeepsOnlyTheExtraActions() {
         toTitle(1)
         press(Key.Menu); settle()
-        assertEquals(listOf(MenuAct.FINISH_BY, MenuAct.NOT_TONIGHT, MenuAct.NOT_INTERESTED), s.menu!!.items)
+        assertEquals(listOf(MenuAct.SKIP_TONIGHT, MenuAct.NOT_INTERESTED), s.menu!!.items)
         press(Key.Back)
         assertEquals("t-title:t1", s.current)
         assertTrue(opened.isEmpty())
