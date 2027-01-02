@@ -48,6 +48,11 @@ object Hdmi {
 
     private fun named(devices: List<Dev>) = devices.distinctBy { it.port }.sortedBy { it.port }
 
+    /** Whether this is a TV with HDMI inputs of its own, rather than a stick in one. */
+    fun present(ctx: Context) = runCatching {
+        ctx.getSystemService(TvInputManager::class.java)?.tvInputList.orEmpty().any { it.type == TvInputInfo.TYPE_HDMI || CEC_ID.containsMatchIn(it.id) }
+    }.getOrDefault(false)
+
     fun devices(ctx: Context): Inputs = runCatching {
         val inputs = ctx.getSystemService(TvInputManager::class.java)?.tvInputList.orEmpty()
         val video = named(inputs.mapNotNull { info ->

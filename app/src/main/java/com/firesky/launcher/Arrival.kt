@@ -29,6 +29,16 @@ internal fun wakeSource(line: String): WakeSource {
 internal fun skipWake(source: WakeSource, appStarted: Boolean) =
     source == WakeSource.HDMI || source == WakeSource.CAST || (source == WakeSource.VOICE && appStarted)
 
+internal enum class QuietWake { CONSOLE, LOOK, GO }
+
+/** A wake on a TV that won't say why. An input's picture that has just come up is a console. Otherwise, where
+ * there are inputs, it's worth a moment's look: a picture left alone for a second beats one covered by mistake. */
+internal fun quietWake(inputs: Boolean, sinceInput: Long) = when {
+    sinceInput in 0..3000 -> QuietWake.CONSOLE
+    inputs -> QuietWake.LOOK
+    else -> QuietWake.GO
+}
+
 internal enum class WayBack { WAIT, MOVE, START }
 
 /**

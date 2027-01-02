@@ -176,11 +176,27 @@ class HomeKey : AccessibilityService() {
             startedApp = null
             source = reason
         } else if (reason != WakeSource.UNKNOWN) source = reason
+        if (first && source == WakeSource.UNKNOWN && deaf) when (quietWake(hasInputs, SystemClock.uptimeMillis() - inputAt)) {
+            QuietWake.CONSOLE -> source = WakeSource.HDMI
+            // The console's picture says so itself a moment later, in [onAccessibilityEvent]. Until then nothing is covered.
+            QuietWake.LOOK -> { note("wake $source, looking for a console first"); main.postDelayed(looked, LOOK_MS); return }
+            QuietWake.GO -> {}
+        }
         note("wake $source, first=$first")
-        if (skipWake(source, appStarted || startedApp != null)) return yieldWake()
+        if (skipWake(source, appStarted || startedApp != null)) { main.removeCallbacks(looked); return yieldWake() }
         if (!first) return
         begin(wake = true)
     }
+
+    // ---------- A TV that keeps its log to itself ----------
+
+    private var connectedAt = 0L
+    /** Nothing from the log, long enough after starting that there should have been. Newer Fire TVs can do this. */
+    private val deaf get() = !hears && SystemClock.uptimeMillis() - connectedAt > DEAF_AFTER_MS
+    /** When the picture of an HDMI input last came up, and whether this TV has any. */
+    private var inputAt = -60_000L
+    @Volatile private var hasInputs = false
+    private val looked = Runnable { if (Wake.recent && !Wake.skipped && !arrival.active) begin(wake = true) }
 
     private fun begin(wake: Boolean) {
         pressed = SystemClock.uptimeMillis()
@@ -211,6 +227,7 @@ class HomeKey : AccessibilityService() {
     override fun onServiceConnected() {
         Taste.init(this)
         me = this
+        connectedAt = SystemClock.uptimeMillis()
         Prefs.init(this)
         keyboard = android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.DEFAULT_INPUT_METHOD)
             .orEmpty().substringBefore('/')
@@ -241,6 +258,7 @@ class HomeKey : AccessibilityService() {
         // The list of apps and the star catalogue take a moment to make, so they're made now, in the
         // background, and are ready however the home screen is next opened.
         thread(name = "warm", isDaemon = true, priority = Thread.MIN_PRIORITY) {
+            hasInputs = Hdmi.present(this)
             Backdrop.restore(this)
             prepare()
             runCatching { Apps.get(this); Heavens.catalog(this) }.onFailure { Log.w(TAG, "couldn't get ready ahead of time", it) }
@@ -304,7 +322,13 @@ class HomeKey : AccessibilityService() {
         val pkg = e.packageName?.toString()
         // What's in front: Amazon's home, or another app's window. Its own pop-ups change neither.
         if (pkg != AMAZON) amazonOnTop = false
+        if (pkg == INPUTS && "PassthroughPlayer" in e.className?.toString().orEmpty()) {
+            inputAt = SystemClock.uptimeMillis()
+            if (deaf && Wake.recent && source == WakeSource.UNKNOWN) wake(WakeSource.HDMI)
+        }
         if (pkg != null && otherApp(pkg)) {
+            // The log says when Home is pressed on Amazon's own home. Without it, opening an app is what ends a visit.
+            if (deaf && visiting && !pkg.startsWith("com.amazon.tv.")) visiting = false
             window = pkg
             if (arrival.active && pkg == startedApp && (!waking || pkg != beforeWake)) yieldToViewer()
         }
@@ -497,6 +521,11 @@ class HomeKey : AccessibilityService() {
         /** Longer than a wake is remembered for, and than a TV takes to change input. */
         private const val UNCLAIMED_MS = 8000L
         private const val AMAZON_HOME = "com.amazon.tv.launcher.ui.HomeActivity_vNext"
+        /** Fire TV's own player for what's plugged in. */
+        private const val INPUTS = "com.amazon.tv.inputpreference.service"
+        private const val DEAF_AFTER_MS = 20_000L
+        /** How long to look for a console's picture before coming home on a wake that gives no reason. */
+        private const val LOOK_MS = 900L
         private var me: HomeKey? = null
         private var fallback: Arrival? = null
 

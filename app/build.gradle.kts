@@ -40,6 +40,7 @@ android {
         minSdk = 26
         // The TV runs Fire OS 7 (Android 9). Targeting it keeps background and listener behaviour predictable.
         targetSdk = 28
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // A build of your own is numbered just past the last release, so it installs over it.
         val last = runCatching {
             providers.exec { commandLine("git", "describe", "--tags", "--abbrev=0", "--match", "v*"); isIgnoreExitValue = true }
@@ -106,4 +107,7 @@ dependencies {
     testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("org.robolectric:robolectric:4.14.1")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+    // The few that need a real Android, on an emulator: tools/test-on-android.sh.
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
 }

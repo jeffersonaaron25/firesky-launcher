@@ -8,8 +8,8 @@
 #   bash setup.sh 192.168.1.50 --apk app/build/outputs/apk/release/app-release.apk
 # --replace removes a FireSky that can't be updated in place (signed with another key) without asking.
 #
-# Needs a Mac or Linux computer on the same network as the TV, with ADB debugging on in the TV's
-# Developer options. Android's adb tool is downloaded from Google into ~/.firesky if it isn't here.
+# On Windows, use setup.ps1. This needs a Mac or Linux computer on the same network as the TV, with ADB
+# debugging on in the TV's Developer options. Android's adb tool is downloaded from Google into ~/.firesky if it isn't here.
 set -euo pipefail
 
 REPO=jeffersonaaron25/firesky-launcher
@@ -40,7 +40,7 @@ if [ -z "$ADB" ]; then
   case $(uname -s) in
     Darwin) os=darwin ;;
     Linux) os=linux ;;
-    *) say "This script is for a Mac or Linux."; exit 1 ;;
+    *) say "This script is for a Mac or Linux. On Windows, use setup.ps1: https://github.com/$REPO#install"; exit 1 ;;
   esac
   say "Getting Android's adb tool from Google..."
   curl -fsSL -o "$DIR/platform-tools.zip" "https://dl.google.com/android/repository/platform-tools-latest-$os.zip" \
@@ -105,19 +105,28 @@ if ! out=$(a install -r "$APK" 2>&1); then
   fi
 fi
 
-# 5. What Fire TV only grants over ADB.
+# 5. What Fire TV only grants over ADB. Each is worth having by itself, so one this TV refuses is
+# mentioned at the end and never keeps the Home button from being set up.
 say "Switching on what FireSky needs..."
+missing=
+give() {
+  local without=$1; shift
+  on "$@" >/dev/null 2>&1 || missing="$missing
+  - $without"
+}
 # Which apps you open and when: "Usually now" and "Last used 2 h ago".
-on appops set $PKG GET_USAGE_STATS allow
+give "a familiar app first at the time you use it" appops set $PKG GET_USAGE_STATS allow
 # Kodi's watch history: the Continue card.
-on pm grant $PKG android.permission.READ_EXTERNAL_STORAGE
-# The earliest sign of a Home press, and Netflix's Continue Watching list.
-on pm grant $PKG android.permission.READ_LOGS
+give "Kodi's Continue card" pm grant $PKG android.permission.READ_EXTERNAL_STORAGE
+# The earliest sign of a Home press, what woke the TV, and Netflix's Continue Watching list.
+give "the quickest Home, and Netflix's Continue list" pm grant $PKG android.permission.READ_LOGS
+# Putting FireSky's own Home button service back if Fire TV ever drops it, without a computer.
+give "mending the Home button from the TV" pm grant $PKG android.permission.WRITE_SECURE_SETTINGS
 # Installing new releases of itself, after you say yes on screen.
-on appops set $PKG REQUEST_INSTALL_PACKAGES allow
+give "installing its own updates" appops set $PKG REQUEST_INSTALL_PACKAGES allow
 # What is paused, and where: the Resume card.
 LISTENER=$PKG/$PKG.MediaListener
-on cmd notification allow_listener $LISTENER
+give "Continue for most apps, and music" cmd notification allow_listener $LISTENER
 
 # Home handling: an accessibility service. Any older entry for this app is replaced.
 HOMEKEY=$PKG/.HomeKey
@@ -137,9 +146,10 @@ on am force-stop $PKG
 # Android can drop the service from the list as the app stops, sometimes seconds after it's been put
 # back, so it has to still be there on two checks in a row.
 on settings put secure enabled_accessibility_services "$a11y"
+on settings put secure accessibility_enabled 1 || true
 held=0
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-  sleep 3
+  sleep "${FIRESKY_WAIT:-3}"
   if has_homekey; then
     held=$((held + 1)); [ $held -ge 2 ] && break
   else
@@ -147,14 +157,16 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
     on settings put secure enabled_accessibility_services "$a11y"
   fi
 done
-on cmd notification disallow_listener $LISTENER
-on cmd notification allow_listener $LISTENER
+on cmd notification disallow_listener $LISTENER >/dev/null 2>&1 || true
+on cmd notification allow_listener $LISTENER >/dev/null 2>&1 || true
 
 # Installing takes the home screen away. If Amazon's home is showing now, FireSky opens over it, so
 # the next Home press doesn't wait for a fresh start.
 if on dumpsys window | grep mCurrentFocus | grep -q com.amazon.tv.launcher; then
-  on am start -n $PKG/.MainActivity >/dev/null
+  on am start -n $PKG/.MainActivity >/dev/null || true
 fi
+
+if [ -n "$missing" ]; then say "This TV didn't allow everything. FireSky works, without:$missing"; fi
 
 if [ $held -ge 2 ]; then
   say "Done. Press Home on the remote. FireSky's settings are in the Settings tile's options: hold OK on it."
