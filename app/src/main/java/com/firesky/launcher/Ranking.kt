@@ -15,7 +15,7 @@ internal object Ranking {
         val reason = Picks.reason(threads)
         val recommended = 1.2f * minOf(3, c.recFrom.size) > (reason?.w ?: 0f)
         // Only offer alternatives that actually contributed to the score.
-        val reasons = threads.filter { it.w > 0 && it.tag.role != "genre" }
+        val reasons = threads.filter { it.w > 0 && it.tag.role != "genre" && it.tag.role != "country" }
             .groupBy { it.tag.id.first() }.flatMap { (family, group) ->
                 val cap = if (family == 'k') 6f else 12f
                 group.take(if (group.first().w >= cap) 1 else 2)
@@ -35,7 +35,8 @@ internal object Ranking {
         }
         return docs.map { c ->
             val th = Picks.threads(c, profile).map {
-                Thread(it.tag, it.weight, it.w * factors.getValue(it.tag.id))
+                if (it.tag.role == "language" || it.tag.role == "country") it
+                else Thread(it.tag, it.weight, it.w * factors.getValue(it.tag.id))
             }.sortedWith(compareByDescending<Thread> { kotlin.math.abs(it.w) }.thenBy { frequency[it.tag.id] })
             Match(c, th, score(c, th))
         }.sortedWith(compareByDescending<Match> { it.score }.thenBy { it.c.key })
@@ -58,7 +59,7 @@ internal object Ranking {
         val votes = c.votes.coerceAtLeast(0)
         val quality = ((c.vote - 6.8) * .4 * votes / (votes + 300.0)).toFloat()
         return contribution('p', 12f) + contribution('k', 6f) + contribution('g', .55f) +
-            1.2f * minOf(3, c.recFrom.size) + quality
+            contribution('l', 1.4f) + contribution('c', .22f) + 1.2f * minOf(3, c.recFrom.size) + quality
     }
 
     fun solid(c: Cand, th: List<Thread>): Boolean {
@@ -82,7 +83,7 @@ internal object Ranking {
             t.tag.role in Picks.CREW -> "Thread · " + t.tag.name
             else -> "Because you liked"
         }
-        return Pick(m.c, tag, Picks.say(t), t.tag.id, t.tag.name)
+        return Pick(m.c, tag, Picks.say(t), t.tag.id, t.tag.label)
     }
 
     private fun overlap(a: Match, b: Match): Float {

@@ -93,7 +93,7 @@ class NextTest {
         assertEquals(listOf("Usually now", "Continue", "New episode"), s.tonight().map { it.label })
         s.previewBrief(Intent().putExtra("habit", "a").putExtra("weak", true).putExtra("title", "b"))
         assertEquals("Open B", s.nextAction().label)
-        assertEquals(1, s.tonight().size)
+        assertEquals(listOf("Continue", "Usually now"), s.tonight().map { it.label })
         s.previewBrief(Intent())
         assertEquals("Go to home", s.nextAction().label)
     }

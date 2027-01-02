@@ -39,6 +39,7 @@ class HomeKey : AccessibilityService() {
     private var source = WakeSource.UNKNOWN
     private var startedApp: String? = null
     private var window: String? = null
+    private var focusGeneration = 0L
     private var beforeWake: String? = null
     private var waking = false
     private var trial: String? = null
@@ -127,8 +128,11 @@ class HomeKey : AccessibilityService() {
         if (toFront(task) || toFront(findTask().also { task = it })) hurried = SystemClock.uptimeMillis()
     }
 
-    private fun otherApp(pkg: String) = pkg != packageName && pkg != AMAZON &&
+    private fun otherApp(pkg: String) = pkg != packageName && pkg != AMAZON && pkg != keyboard &&
         pkg != "android" && pkg != "com.android.systemui" && pkg.isNotBlank()
+
+    /** The TV's on-screen keyboard. It opens over an app, which is still the one in use. */
+    private var keyboard = ""
 
     /** Fire OS routinely resumes the previous player. Only a new activity launch can
      * corroborate a voice request. Do not log the activity, link or title. */
@@ -206,7 +210,20 @@ class HomeKey : AccessibilityService() {
         Taste.init(this)
         me = this
         Prefs.init(this)
-        Phones.start(this, PhoneActions(this)::handle)
+        keyboard = android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.DEFAULT_INPUT_METHOD)
+            .orEmpty().substringBefore('/')
+        // The field says which app it's in. [window] can lag behind: the cover lifting after Home clears it.
+        val search = AppSearch(this, focusGeneration = { if (overApp()) focusGeneration else -2L }, focus = {
+            if (overApp()) findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT) else null
+        }, named = { pkg, id ->
+            if (overApp() && window.let { it == null || it == pkg }) rootInActiveWindow?.takeIf { it.packageName == pkg }
+                ?.findAccessibilityNodeInfosByViewId("$pkg:id/$id")?.firstOrNull() else null
+        }, waiting = {
+            // An update keeps the access the service started with until the TV restarts.
+            window.takeIf { overApp() && (serviceInfo?.capabilities ?: 0) and
+                android.accessibilityservice.AccessibilityServiceInfo.CAPABILITY_CAN_RETRIEVE_WINDOW_CONTENT == 0 }
+        })
+        Phones.start(this, PhoneActions(this, appSearch = search)::handle)
         glance = Glance(this)
         Playing.changed = { playing(it) }
         main.removeCallbacks(ticker)
@@ -278,6 +295,9 @@ class HomeKey : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
+        // Invalidate outstanding search offers even if two fields reuse the same ID.
+        // No event source or contents are read on a focus change.
+        focusGeneration++
         if (e?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = e.packageName?.toString()
         // What's in front: Amazon's home, or another app's window. Its own pop-ups change neither.

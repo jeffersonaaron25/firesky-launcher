@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="home_key_desc">Opens FireSky instantly when you press Home.</string>
+    <string name="home_key_desc">Opens FireSky when you press Home. Lets a paired phone find and fill the search box in a supported video app.</string>
 </resources>

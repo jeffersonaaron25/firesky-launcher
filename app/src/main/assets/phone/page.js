@@ -30,7 +30,7 @@ async function rpc(body, signal) {
     const result = await phoneWire.send(key, body, controller.signal);
     if (signal?.aborted || key !== credential || removed) throw Error('cancelled');
     if (result.asleep && body.op !== 'hello') throw Error('asleep');
-    if (!result.asleep && body.op !== 'wake') connected();
+    if (!result.asleep && body.op !== 'wake' && body.op !== 'searchTargets') connected();
     return result;
   } catch (e) {
     if (key !== credential) throw Error('cancelled');
@@ -88,6 +88,9 @@ function unreachable(error) {
   clearTimeout(debounce);
   request?.abort();
   $('info').close();
+  revision = '';
+  if (error.message === '403') { appText.value = ''; displayTargets([]); }
+  showTargets();
   $('welcome').hidden = true;
   $('shortcuts').hidden = true;
   results.hidden = true;
@@ -134,6 +137,7 @@ async function identify() {
     // An authenticated sleep reply also proves this key is paired. Don't try to pair again.
     fromIcon = standalone || (op === 'hello' && code === invitation);
     localStorage.setItem('firesky-phone', code);
+    if (fromIcon) rememberIcon();
     invitation = '';
     if (answer.asleep) throw Error('asleep');
     return;
@@ -155,6 +159,8 @@ async function connect() {
     }
     offerHelper();
     query.disabled = false;
+    showTargets();
+    checkTV();
     load();
   } catch (error) { unreachable(error); }
   finally { connecting = false; }
@@ -428,7 +434,8 @@ async function load(wait = false) {
       if (data.more) controls.append(button('Next', () => go(data.page + 1)));
       results.append(controls);
     }
-    if (value && data.youtube) {
+    // Retain the previous YouTube route if app shortcuts aren't available.
+    if (value && data.youtube && !direct.length) {
       const yt = button('Search YouTube for “' + value + '”', () => send('youtube', value));
       yt.id = 'youtube';
       results.append(yt);
@@ -446,7 +453,7 @@ for (const tab of document.querySelectorAll('nav button')) {
     forgetAddress();
     $('lists').hidden = section !== 'library';
     $('heading').textContent = tab.textContent;
-    $('field').hidden = section !== 'search';
+    showTargets();
     window.scrollTo(0, 0);
     if (!query.disabled && !problem) load();
   };
@@ -460,8 +467,107 @@ for (const tab of document.querySelectorAll('#lists button')) {
     if (!query.disabled && !problem) load();
   };
 }
+// A distinct field keeps TV typing out of TMDB. Never move focus or transfer
+// an unfinished query to another app when the TV changes underneath it.
+const appText = $('appText');
+let focused, dismissed, revision = '', checking = false, sending = false;
+let direct = [], restart = '';
+function iconFor(item) {
+  if (item.icon) return picture(item.icon);
+  const fallback = text('span', item.title.slice(0, 2).toUpperCase());
+  fallback.setAttribute('aria-hidden', 'true');
+  return fallback;
+}
+
+function showTargets() {
+  const search = section === 'search';
+  const compose = !!focused && dismissed !== focused.prompt && !problem &&
+    (!search || (!query.value && document.activeElement !== query));
+  $('appField').parentElement.classList.toggle('typing', search && compose);
+  if (search) $('heading').textContent = compose ? focused.title : 'Search';
+  $('appField').hidden = !compose;
+  $('field').hidden = !search || compose;
+  if (compose) {
+    const label = 'Type in ' + focused.title;
+    appText.placeholder = label;
+    appText.setAttribute('aria-label', label);
+    $('appSend').setAttribute('aria-label', 'Send text to ' + focused.title);
+    $('appSend').disabled = sending || !appText.value.trim();
+    $('appMark').replaceChildren(iconFor(focused));
+  }
+  $('appTargets').hidden = !search || !query.value.trim() || !direct.length || !!problem;
+  // An update can't read the TV's fields until Fire TV has started again.
+  const waiting = restart ? 'To type in ' + restart + ' from here, restart your TV once.' : '';
+  if ($('restart').textContent !== waiting) $('restart').textContent = waiting;
+  $('restart').hidden = !search || !restart || compose || !!query.value || !!problem;
+}
+
+function displayTargets(items) {
+  const next = items.find(item => item.field);
+  if (next?.prompt !== focused?.prompt) appText.value = '';
+  focused = next;
+  direct = items.filter(item => !item.field);
+  if (direct.length) $('youtube')?.remove();
+  $('appTargets').replaceChildren(...direct.map(item => {
+    const target = button('', () => sendToApp(item, query.value));
+    target.setAttribute('aria-label', 'Search ' + item.title);
+    target.title = 'Search ' + item.title;
+    target.append(iconFor(item));
+    return target;
+  }));
+  showTargets();
+}
+
+async function checkTV() {
+  if (document.hidden || !credential || query.disabled || problem || checking || sending) return;
+  const key = credential;
+  checking = true;
+  try {
+    const data = await rpc({op:'searchTargets', value:revision});
+    if (!document.hidden && key === credential && !problem && !sending && data.items) {
+      revision = data.revision || '';
+      restart = data.restart || '';
+      displayTargets(data.items);
+    }
+  } catch (error) {
+    if (error.message === '403' || error.message === 'asleep') unreachable(error);
+  } finally { checking = false; }
+}
+
+async function sendToApp(item, words) {
+  const value = words.trim();
+  if (!value || !item || sending || problem) return;
+  sending = true;
+  $('appSend').disabled = true;
+  try {
+    const response = await rpc({op:'appSearch', ref:item.ref, value});
+    if (!response.ok) notify(response.error || 'Check the TV before trying again.');
+    else {
+      if (item.field && focused?.prompt === item.prompt) appText.value = '';
+      notify(item.field ? 'Sent to ' + item.title : 'Opening ' + item.title);
+    }
+  } catch (error) { unreachable(error); }
+  finally {
+    sending = false;
+    revision = '';
+    showTargets();
+    checkTV();
+  }
+}
+$('appClose').onclick = () => {
+  dismissed = focused?.prompt;
+  appText.value = '';
+  showTargets();
+  if (section === 'search') query.focus();
+};
+appText.oninput = () => { $('appSend').disabled = sending || !appText.value.trim(); };
+$('appSend').onclick = () => sendToApp(focused, appText.value);
+query.onblur = () => { if (!query.value) showTargets(); };
+// This visible-only check also tells the TV the paired page is in use.
+setInterval(checkTV, 3000);
 query.oninput = () => {
   $('clear').hidden = !query.value;
+  showTargets();
   if (!problem) load(true);
 };
 query.onkeydown = event => {
@@ -471,11 +577,12 @@ $('clear').onclick = () => {
   query.value = '';
   $('clear').hidden = true;
   query.focus();
+  showTargets();
   if (!problem) load();
 };
 document.addEventListener('visibilitychange', () => {
   clearTimeout(retryTimer);
-  if (!document.hidden) connect();
+  if (!document.hidden) { revision = ''; connect(); }
 });
 window.addEventListener('online', connect);
 window.addEventListener('offline', () => unreachable(Error('offline')));
@@ -486,6 +593,8 @@ function replacePairing(code) {
   forgetAddress();
   request?.abort();
   credential = null;
+  revision = '';
+  displayTargets([]);
   removed = false;
   invitation = code;
   connect();
@@ -508,9 +617,4 @@ $('wake').onclick = async () => {
     else { clearTimeout(retryTimer); connect(); }
   } catch (error) { unreachable(error); }
 };
-// Lets the TV show that a phone is in use. It changes nothing here: a real request says if something's wrong.
-setInterval(async () => {
-  if (document.hidden || !credential || problem || connecting) return;
-  try { await rpc({op:'hello'}); } catch (error) { if (error.message === '403') unreachable(error); }
-}, 15000);
 connect();

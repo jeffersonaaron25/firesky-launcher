@@ -22,6 +22,7 @@ internal class PhoneActions(
     private val main: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val launch: (HomeState, Card) -> Boolean = { s, c -> TvLaunch.open(ctx, s, c) },
     private val youtube: (String) -> Boolean = { TvLaunch.youtube(ctx, it) },
+    private val appSearch: AppSearch = AppSearch(ctx),
 ) {
     // A phone can refer to a result, never supply its own title, package, URL or artwork.
     private val targets = android.util.LruCache<String, PhoneTitle>(256)
@@ -71,11 +72,21 @@ internal class PhoneActions(
         val op = body.optString("op")
         val value = body.optString("value").trim()
         if (!allowed() || value.length > 160) return error("Invalid request")
+        if (op == "searchTargets" && value.isNotEmpty() && withContext(main) { appSearch.unchanged(value) }) {
+            return JSONObject().put("unchanged", true)
+        }
         val installed = apps()
         val sources = if (op == "apps" || op == "app" && value.startsWith("input-")) inputs() else null
         return withContext(main) {
             if (!allowed()) return@withContext error("Phone removed")
             val active = home()
+            if (op == "searchTargets" || op == "appSearch") {
+                // An automatic focus check must not load the library or change Home.
+                val hidden = active?.hiddenApps ?: HomeState.hiddenApps(ctx)
+                val visible = installed.filterNot { it.pkg in hidden }.associateBy { it.pkg }
+                return@withContext if (op == "searchTargets") appSearch.list(visible, allowed)
+                    else appSearch.send(body.optString("ref"), value, visible, allowed)
+            }
             val s = active ?: HomeState().apply {
                 Passed.init(ctx)
                 load(ctx)

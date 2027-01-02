@@ -69,6 +69,31 @@ class PhoneSearchTest {
         assertEquals(png, get("apps").getJSONArray("items").getJSONObject(0).getString("icon"))
     }
 
+    @Test fun phoneCanSearchWithoutTmdbAndRechecksAppVisibilityBeforeOpening() {
+        enabled = false
+        val opened = mutableListOf<String>()
+        val search = AppSearch(ctx, canSearch = { false }, open = { pkg, words -> opened.add("$pkg/$words") })
+        var active: HomeState? = null
+        var reads = 0
+        val phone = PhoneActions(ctx, catalogue, { reads++; apps }, { error("No HDMI needed") },
+            { active }, Dispatchers.Unconfined, appSearch = search)
+        fun ask(op: String, value: String = "", ref: String = "") = runBlocking {
+            phone.handle(JSONObject().put("op", op).put("ref", ref).put("value", value)) { true }
+        }
+        val list = ask("searchTargets")
+        assertTrue(ask("searchTargets", list.getString("revision")).getBoolean("unchanged"))
+        assertEquals(1, reads)
+        val target = list.getJSONArray("items").getJSONObject(0).getString("ref")
+        active = s
+        s.hiddenApps = setOf(YOUTUBE)
+        assertTrue(ask("appSearch", "Hidden", target).has("error"))
+        assertTrue(ask("searchTargets").getJSONArray("items").length() == 0)
+        s.hiddenApps = emptySet()
+        val fresh = ask("searchTargets").getJSONArray("items").getJSONObject(0).getString("ref")
+        assertTrue(ask("appSearch", "Tides", fresh).getBoolean("ok"))
+        assertEquals(listOf("$YOUTUBE/Tides"), opened)
+    }
+
     @Test fun installedFirstHonestLinksAndNoClientChosenIntents() {
         val response = call("search", "film")
         val items = response.getJSONArray("items")

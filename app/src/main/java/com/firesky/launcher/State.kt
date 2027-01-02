@@ -52,19 +52,25 @@ data class Card(
     val unstartedEpisode: Boolean = false,
     val reasonId: String = "",
     val subject: String = "",
+    /** A new playback report gets another chance even if the previous position rested. */
+    val progressId: String? = null,
 )
 
-/** The first suggestion ends the short row. New episodes and everything you're midway through stay. */
+/** Two quick choices and the first suggestion. More still holds the other titles. */
 internal fun List<Card>.atHome(): List<Card> {
-    val pick = indexOfFirst { it.hideId?.startsWith("title:") == true }
-    return if (pick < 0 || pick == lastIndex) this else subList(0, pick + 1)
+    var choices = 0
+    for ((i, card) in withIndex()) {
+        if ((card.continuing || card.kind == Kind.USUAL) && ++choices > 2) return subList(0, i)
+        if (card.hideId?.startsWith("title:") == true) return subList(0, i + 1)
+    }
+    return this
 }
 
 /** The music card also uses RESUME, but its media keys belong to the music app. */
 internal val Card.continuing get() = (kind == Kind.RESUME || kind == Kind.KODI) && key != HomeState.MUSIC_CARD
 
 /** A bare Resume knows only the app. Every named title can show Info, even offline. */
-internal val Card.hasTitle get() = kind == Kind.TITLE || (continuing && key != "t-resume")
+internal val Card.hasTitle get() = kind == Kind.TITLE || (continuing && !key.startsWith("t-resume"))
 
 /**
  * The best link the service offers right now, and the title page if it has one.
@@ -73,6 +79,8 @@ internal val Card.hasTitle get() = kind == Kind.TITLE || (continuing && key != "
 internal class Playback(
     val link: String?, private val page: String?, private val inProgress: Boolean, private val plays: Boolean = false,
 ) {
+    val opensPage get() = link != null && link == page
+
     fun label(app: String) = when {
         link == null -> "Open $app"
         inProgress && link != page -> "Resume on $app"
@@ -107,10 +115,13 @@ private val SKY = Color(0xFF3A6EA5)
 class HomeState {
     var apps by mutableStateOf<List<AppEntry>>(emptyList())
     var lastUsed by mutableStateOf<Map<String, Usage.LastUse>>(emptyMap())
-    var resume by mutableStateOf<Resume.Info?>(null)
+    var resumes by mutableStateOf<List<Resume.Info>>(emptyList())
+    var resume: Resume.Info?
+        get() = resumes.firstOrNull()
+        set(value) { resumes = listOfNotNull(value) }
     var usual by mutableStateOf<Usage.Usual?>(null)
     var kodi by mutableStateOf<Kodi.Item?>(null)
-    /** What apps say you're partway through, by name: one per app. */
+    /** What apps say you're partway through, by name, newest first. */
     var watching by mutableStateOf<List<Watching.Item>>(emptyList())
     /** What TMDB knows about each show being watched, by title. */
     var shows by mutableStateOf<Map<String, Shows.Info>>(emptyMap())
@@ -266,6 +277,7 @@ class HomeState {
     private var skipped by mutableStateOf(emptySet<String>())
     private var skippedOn by mutableLongStateOf(-1L)
     private var undoPick: String? = null
+    private var undoKey: String? = null
     val canUndo get() = undoPick != null && toast == UNDO && skippedOn == Passed.today()
     private val skippedToday get() = if (skipped.isNotEmpty() && skippedOn == Passed.today()) skipped else emptySet()
     /** Titles you've said you've seen elsewhere: never offered again. */
@@ -430,7 +442,6 @@ class HomeState {
         inputs().filter { it.on == true && it.dockId !in hidden }.forEach {
             out += it.copy(key = "t-${it.dockId}", dockId = null)
         }
-        val r = resume
         val k = kodi
         val now = System.currentTimeMillis()
         // Kodi's own record knows the title; it replaces a bare Kodi resume.
@@ -465,42 +476,51 @@ class HomeState {
         }
         // A bare resume only knows the app. The app's own named one replaces it, unless the bare one
         // is clearly newer, which means the app hasn't caught up yet.
-        val resumeCard = r?.takeIf { !(it.pkg == Kodi.PKG && kodiCard != null) }
+        val bare = resumes.mapIndexedNotNull { index, r ->
+            r.takeIf { !(it.pkg == Kodi.PKG && kodiCard != null) }
             ?.takeIf { named.none { (w, _) -> w.pkg == r.pkg && w.watchedAt > r.savedAt - CAUGHT_UP_MS } }
             ?.let { app(it.pkg) }?.let { a ->
                 val meta = Fmt.carryOn(now, r.durationMs - r.positionMs) ?: Fmt.position(r.positionMs)
-                Card("t-resume", Kind.RESUME, a.pkg, "Resume", a.label, meta, a.hue, progress = r.progress, hideId = "resume:${a.pkg}:${r.savedAt}")
-            }
-        // Whichever was watched most recently comes first.
-        val going = listOfNotNull(kodiCard?.let { it to k.playedAt }, resumeCard?.let { it to r.savedAt }) +
-            named.map { (w, c) -> c to w.watchedAt }
-        val continuing = going.filter { it.first.hideId !in hiddenCards }
-        val recent = continuing.sortedByDescending { it.second }.map { it.first }
+                Card(if (index == 0) "t-resume" else "t-resume-${a.pkg}", Kind.RESUME, a.pkg, "Resume", a.label, meta, a.hue, progress = r.progress, hideId = "resume:${a.pkg}:${r.savedAt}")
+            }?.let { it to r.savedAt }
+        }
+        val going = (listOfNotNull(kodiCard?.let { it to k.playedAt }) + bare +
+            named.map { (w, c) -> c to w.watchedAt }).filter { it.first.pkg !in hiddenApps }
+        val day = Passed.today()
+        val recent = going.sortedByDescending { it.second }.mapNotNull { (card, at) ->
+            if (card.hideId in hiddenCards || card.hideId in skippedToday) return@mapNotNull null
+            if (card.unstartedEpisode) return@mapNotNull card
+            val id = "${Passed.PROGRESS}${card.hideId}:$at"
+            if (Passed.ignored(id, day) >= Passed.DAYS) null else card.copy(progressId = id)
+        }.sortedBy { Passed.ignored(it.progressId, day) >= 2 }
         val habit = usual?.takeIf { it.pkg !in hiddenApps && it.pkg !in hidden && "usual:${it.pkg}" !in hiddenCards }
         val usualCard = habit?.let { u -> app(u.pkg)?.let { a ->
             Card("t-usual", Kind.USUAL, a.pkg, "Usually now", a.label, u.whenText, a.hue, hideId = "usual:${a.pkg}")
         } }
         val strong = usualCard?.takeIf { habit.strong }
-        val started = recent.filter { inProgress(it) }
+        val active = recent.filter { Passed.ignored(it.progressId, day) < 2 }
+        val started = active.filter { inProgress(it) }
         val first = started.firstOrNull { it.pkg == strong?.pkg } ?: strong ?: started.firstOrNull()
+            ?: active.firstOrNull()
         if (first != null) {
-            // After setup, the music playing and a console that's on, which are happening now. An
-            // update can wait behind what you came to watch.
-            val update = out.firstOrNull { it.kind == Kind.UPDATE }?.also(out::remove)
+            val update = out.firstOrNull { it.kind == Kind.UPDATE && (first === strong || first in started) }?.also(out::remove)
             out += first
             update?.let { out += it }
         }
-        out += recent.filterNot { it === first || (it.key == "t-resume" && it.pkg == strong?.pkg) }
+        // A familiar alternative can take the second spot even with a film in progress.
+        // A weaker habit never auto-starts, and a service isn't offered twice.
+        val alternative = usualCard?.takeIf { it.pkg != first?.pkg && going.none { pair -> pair.first.pkg == it.pkg } }
+        val rest = recent.filterNot { it === first || (!it.hasTitle && it.pkg == strong?.pkg) }
+        val second = alternative ?: rest.firstOrNull { it.pkg != first?.pkg && it in active } ?: rest.firstOrNull { it in active }
+        if (second != null) out += second
         out += fresh.distinctBy { it.key }
-        if (strong == null && usualCard != null && continuing.isEmpty() && going.none { it.first.pkg == usualCard.pkg }) {
-            out += usualCard
-        }
+        val overflow = rest.filterNot { it === second }
         val mine = out.filter { it.hideId == null || it.hideId !in hiddenCards }
         val room = (limit - mine.size).coerceAtLeast(0)
         // Picks from what you watch fill the room first, each with its reason; the day's New and
         // Trending fill whatever is left, as before anything has been learned.
         // A show in Continue or New episode doesn't need a second introduction as a pick.
-        val onScreen = mine.mapNotNullTo(HashSet()) { detailKey(it) }
+        val onScreen = (mine + overflow).mapNotNullTo(HashSet()) { detailKey(it) }
         val unavailable = hiddenCards + saidCards + onScreen + skippedToday
         val bookmarks = savedCards(unavailable, now)
         val gone = if (saved.isEmpty()) unavailable else unavailable + (saved.keys - bookmarks.keys)
@@ -524,11 +544,11 @@ class HomeState {
             Card("t-${t.key}", Kind.TITLE, t.pkg, if (t.isNew) "New" else "Trending", t.title, "", hues["t-${t.key}"] ?: a.hue, hideId = t.key, link = t.link ?: Links.to(t.pkg, t.key),
                 reasonId = if (t.isNew) "new" else "trending", subject = if (t.isNew) "New releases" else "Trending titles")
         }
-        if (bookmarks.isEmpty()) return mine + suggestions
         val featured = if (savedFirst) null else suggestions.firstOrNull()
         return buildList {
             addAll(mine)
             if (featured != null) add(bookmarks[featured.hideId] ?: featured)
+            addAll(overflow)
             for (c in bookmarks.values) if (c.key != featured?.key) add(c)
             for (c in suggestions) if (c !== featured && c.hideId !in saved) add(c)
         }
@@ -545,7 +565,7 @@ class HomeState {
         if (!plain || brief != null || settings || guide) return
         val row = rows.getOrNull(1) ?: return
         val looked = row.take(IN_VIEW) + row.filter { it.key == current }
-        Passed.seen(looked.mapNotNullTo(LinkedHashSet()) { c -> c.hideId?.takeIf { !c.saved && it.startsWith("title:") } })
+        Passed.seen(looked.mapNotNullTo(LinkedHashSet()) { c -> c.progressId ?: c.hideId?.takeIf { !c.saved && it.startsWith("title:") } })
     }
 
     /** The sky outside as picks see it, from the forecast and whether it's night. */
@@ -576,7 +596,8 @@ class HomeState {
         Kind.RESUME -> {
             val item = watchingFor(c)
             val started = item != null && item.progressMs > 0 && (item.durationMs <= 0 || item.progressMs < item.durationMs)
-            Playback(item?.linkAt(now), item?.page, inProgress = started)
+            val page = item?.page ?: item?.knownKey?.let { Links.to(item.pkg, it) }
+            Playback(item?.linkAt(now) ?: page, page, inProgress = started)
         }
         Kind.KODI -> Playback(c.link, null, inProgress = c.progress != null && c.progress > 0f && c.progress < 1f, plays = true)
         else -> Playback(c.link, c.link, inProgress = false)
@@ -587,7 +608,9 @@ class HomeState {
         c.key.startsWith("t-title:") -> c.key.removePrefix("t-")
         c.key.startsWith("t-new-") -> c.key.removePrefix("t-new-").toIntOrNull()?.let { Details.key(false, it) }
         // Only a series: a film you're watching has no season, and its name alone could be some show's.
-        else -> watchingFor(c)?.takeIf { it.season != null }?.let { shows[it.title] }?.let { Details.key(false, it.id) }
+        else -> watchingFor(c)?.let { w ->
+            w.knownKey ?: w.takeIf { it.season != null }?.let { shows[it.title] }?.let { Details.key(false, it.id) }
+        }
     }
 
     internal fun infoFor(c: Card): Details.Info? =
@@ -624,6 +647,8 @@ class HomeState {
             c.dockId == "all" -> listOf(MenuAct.MOVE)
             c.dockId != null -> listOf(MenuAct.MOVE, MenuAct.HIDE)
             c.hideId?.startsWith("title:") == true -> listOf(MenuAct.NOT_TONIGHT, MenuAct.NOT_INTERESTED)
+            c.continuing && c.hasTitle && !c.unstartedEpisode && c.hideId != null ->
+                listOf(MenuAct.NOT_TONIGHT, MenuAct.HIDE_CARD)
             c.hideId != null -> listOf(MenuAct.HIDE_CARD)
             else -> return
         } + if (c.dockId != null && edited && !c.key.startsWith("all-")) listOf(MenuAct.RESET) else emptyList()
@@ -645,14 +670,15 @@ class HomeState {
 
     /** A one-night choice never goes into the hidden list or the taste profile. */
     fun notTonight(c: Card) {
-        val id = c.hideId?.takeIf { it.startsWith("title:") } ?: return
+        val id = c.hideId?.takeIf { it.startsWith("title:") || c.continuing } ?: return
         replacing(c) {
             skipped = skippedToday + id
             skippedOn = Passed.today()
             layout?.skip(skippedOn, skipped)
             // Seeing it earlier today shouldn't start a multi-week rest tomorrow.
-            Passed.opened(id)
+            Passed.opened(c.progressId ?: id)
             undoPick = id
+            undoKey = c.key
             toast = UNDO
         }
     }
@@ -687,13 +713,14 @@ class HomeState {
         if (!canUndo) return
         skipped = skipped - id
         layout?.skip(skippedOn, skipped)
+        reveal = Reveal(undoKey ?: "t-$id")
         endUndo()
-        reveal = Reveal("t-$id")
     }
 
     fun endUndo() {
         if (toast == UNDO) toast = null
         undoPick = null
+        undoKey = null
     }
 
     /** A dock tile leaves the selection on [next]. In the row it stays put, on whatever takes the card's place. */
@@ -795,7 +822,7 @@ class HomeState {
         if (row.any { it.key == from.key && it.pkg == from.pkg }) return from.key
         val title = detailKey(from)
         return row.firstOrNull {
-            it.continuing && it.pkg == from.pkg && (from.key == "t-resume" || (title != null && detailKey(it) == title))
+            it.continuing && it.pkg == from.pkg && (from.key.startsWith("t-resume") || (title != null && detailKey(it) == title))
         }?.key ?: first
     }
 
@@ -927,7 +954,7 @@ class HomeState {
             if (finishBy != null) focusNow(c.key)
             finishBy = null
             detail = null
-            if (c.kind == Kind.TITLE) Passed.opened(c.hideId)
+            if (c.continuing) Passed.opened(c.progressId) else if (c.kind == Kind.TITLE) Passed.opened(c.hideId)
         }
         return true
     }
@@ -964,6 +991,8 @@ class HomeState {
     }
 
     companion object {
+        internal fun hiddenApps(ctx: Context) = Layout(ctx).apps
+
         private const val UNDO = "Set aside for tonight · Back to undo"
         /** The card for the music playing, whose picture is drawn for each song. */
         const val MUSIC_CARD = "t-music"

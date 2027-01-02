@@ -50,7 +50,7 @@ async function guides(context) {
     await page.evaluate(() => unreachable(Error('network')));
     assert.equal(await page.locator('#problem').getByText(/Local Network/).count(),
       /^iPhone/.test(ua) && !ua.includes('Version') ? 1 : 0);
-    await page.locator('.done').click();
+    await page.locator('#helper .close').click();
     assert.equal(page.url(), site);
   }
   for (const ua of ['Android; wv) Chrome/120', 'iPhone AppleWebKit Instagram']) {
@@ -165,19 +165,19 @@ async function connections(page, calls) {
   await page.getByText(title, {exact:true}).waitFor();
   assert.equal(await input.inputValue(), 'Keep this');
   assert.equal(await alert.textContent(), '');
-  // An open page says it's there every 15 seconds, so the TV can show a phone is in use. A hidden one doesn't.
+  // Focus probes double as the visible page heartbeat. No polling from a hidden tab.
   await page.goto(site);
   await online();
   await page.waitForFunction(() => !connecting);
-  const hellos = async seconds => {
-    const before = calls.filter(c => c.op === 'hello').length;
+  const probes = async seconds => {
+    const before = calls.filter(c => c.op === 'searchTargets').length;
     await page.clock.runFor(seconds * 1000);
     await page.evaluate(() => window.request({op:'settle'}));
-    return calls.filter(c => c.op === 'hello').length - before;
+    return calls.filter(c => c.op === 'searchTargets').length - before;
   };
-  assert.equal(await hellos(31), 2);
+  assert(await probes(10) >= 1);
   await page.evaluate(() => Object.defineProperty(document, 'hidden', {configurable:true, value:true}));
-  assert.equal(await hellos(60), 0);
+  assert.equal(await probes(60), 0);
 }
 
 async function test(browser) {
@@ -186,7 +186,7 @@ async function test(browser) {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   const calls = [];
-  let finishSlow, alreadyPaired = false;
+  let finishSlow, alreadyPaired = false, tvField = false, restart = '';
   await context.route('**/*', route => {
     const url = route.request().url();
     assert(url.startsWith(site));
@@ -215,6 +215,11 @@ async function test(browser) {
     if (req.value === 'slow') return new Promise(resolve => { finishSlow = resolve; });
     if (alreadyPaired && req.op === 'pair') return {rejected:true};
     if (req.op === 'info') return {overview:'A <b>quiet</b> night',cast:'Holly Fern',trailer:true};
+    if (req.op === 'searchTargets') return {...(restart ? {restart} : {}), items:[
+      ...(tvField ? [{ref:'field1', title:'Netflix', field:true, prompt:tvField, icon}] : []),
+      {ref:'direct1', title:'YouTube', field:false, icon}
+    ]};
+    if (req.op === 'appSearch' && req.value === 'Moved') return {error:'Check the TV field again.'};
     if (req.op === 'search') return {items:req.value ? [fixture] : [], shortcuts:req.value ? [] : [app], youtube:true};
     if (req.op === 'reasons') return {items:[{title:'For the rain', ref:'rain'}]};
     if (req.op === 'picks') return {reduced:calls.some(c => c.op === 'less') ? 1 : 0, items:[{...fixture, reason:'For the rain', thumb:icon, genres:'Mystery', length:'1 h 23 min'}]};
@@ -241,6 +246,13 @@ async function test(browser) {
   await page.reload();
   await page.locator('#keep').waitFor();
   await guides(context);
+  await page.locator('#keep').click();
+  await page.getByText('I’ve added it').click();
+  await page.reload();
+  await page.locator('#shortcuts img').waitFor();
+  assert(await page.locator('#keep').isHidden());
+  assert(await page.locator('#invite').isHidden());
+  await page.evaluate(() => localStorage.removeItem('firesky-kept'));
   // Android can open a normal tab. The same key may also open with fresh, separate storage.
   for (const fresh of [false,true]) {
     if (fresh) await page.evaluate(() => localStorage.clear());
@@ -255,6 +267,57 @@ async function test(browser) {
   alreadyPaired = false;
   await page.goto(site);
   await page.locator('#shortcuts img').waitFor();
+  assert(await page.locator('#keep').isHidden());
+  assert(await page.locator('#invite').isHidden());
+  // Opening a TV search field automatically brings up its app icon and send arrow.
+  assert.equal(await page.getByRole('button',{name:'Search in an app'}).count(),0);
+  tvField = 'focus1';
+  const field = page.getByLabel('Type in Netflix');
+  const type = page.getByRole('button',{name:'Send text to Netflix'});
+  await type.waitFor({timeout:6500});
+  await page.locator('#appMark img').waitFor();
+  assert(await type.isDisabled());
+  assert.equal(await page.locator('#heading').textContent(), 'Netflix');
+  assert(await page.locator('#shortcuts').isHidden());
+  await field.fill('Unsaved');
+  tvField = 'focus2';
+  await page.evaluate(() => checkTV());
+  await page.waitForFunction(() => document.getElementById('appText').value === '');
+  assert(!calls.some(c => c.op === 'appSearch'));
+  await field.fill('Moved');
+  await type.click();
+  await page.getByText('Check the TV field again.').waitFor();
+  await field.fill('വെളിച്ചം');
+  await type.click();
+  await page.getByText('Sent to Netflix').waitFor();
+  assert.equal(await field.inputValue(),'');
+  assert(!calls.some(c => c.op === 'search' && c.value));
+  await page.getByRole('button',{name:'Close TV typing'}).click();
+  await page.evaluate(() => checkTV());
+  assert(await field.isHidden());
+  tvField = false;
+  // After an update the TV has to start again before it can read a field.
+  restart = 'Sun NXT';
+  await page.evaluate(() => checkTV());
+  await page.getByText('To type in Sun NXT from here, restart your TV once.').waitFor();
+  restart = '';
+  await page.evaluate(() => checkTV());
+  await page.locator('#restart').waitFor({state:'hidden'});
+  await input.fill('Indian films');
+  await page.getByText(title, {exact:true}).waitFor();
+  tvField = 'focus3';
+  await page.evaluate(() => checkTV());
+  assert(await field.isHidden());
+  assert.equal(await input.inputValue(), 'Indian films');
+  tvField = false;
+  await page.evaluate(() => checkTV());
+  assert.equal(await page.getByRole('button',{name:/Search YouTube/}).count(), 1);
+  await page.locator('#appTargets').getByRole('button',{name:'Search YouTube'}).click();
+  await page.getByText('Opening YouTube').waitFor();
+  assert.deepEqual(calls.filter(c => c.op === 'appSearch').map(c => [c.ref,c.value]),
+    [['field1','Moved'],['field1','വെളിച്ചം'],['direct1','Indian films']]);
+  await page.getByRole('button',{name:'Clear search'}).click();
+  await page.locator('#shortcuts img').waitFor();
   await input.fill('slow');
   await page.getByText('Searching…').waitFor();
   while (!finishSlow) await page.waitForTimeout(20);
@@ -266,9 +329,9 @@ async function test(browser) {
   finishSlow({items:[]});
   await page.waitForTimeout(100);
   assert.equal(await page.getByText(title).count(), 1);
-  assert.deepEqual(calls.filter(c => c.op === 'search' && c.value).map(c => c.value), ['slow','film']);
+  assert.deepEqual(calls.filter(c => c.op === 'search' && c.value).map(c => c.value), ['Indian films','slow','film']);
   await page.getByRole('button',{name:/Search YouTube/}).click();
-  assert(calls.some(c => c.op === 'youtube' && c.value === 'film'));
+  assert(calls.some(c => c.op === 'appSearch' && c.ref === 'direct1' && c.value === 'film'));
   // Typing on keeps the last results, dimmed, until the next ones are in.
   finishSlow = null;
   await input.fill('slow');
@@ -277,13 +340,12 @@ async function test(browser) {
   assert.equal(await page.locator('#results.old').count(), 1);
   finishSlow({items:[fixture]});
   await page.locator('#results:not(.old)').waitFor();
-  // The key is in the address only while an icon is being made.
+  // Clearing a query should not bring back either shortcut prompt.
   await page.getByRole('button',{name:'Clear search'}).click();
   assert.equal(await input.inputValue(),'');
   await page.locator('#shortcuts img').waitFor();
-  await page.locator('#show').click();
-  assert.equal(await page.evaluate(() => location.hash), '#' + code);
-  await page.locator('.done').click();
+  assert(await page.locator('#keep').isHidden());
+  assert(await page.locator('#invite').isHidden());
   await input.fill('film');
   assert.equal(await page.evaluate(() => location.hash), '');
   await page.getByText(title, {exact:true}).waitFor();

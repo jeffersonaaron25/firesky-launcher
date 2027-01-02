@@ -680,14 +680,24 @@ class HomeScreenTest {
         rule.onAllNodesWithText("3 min in").assertCountEquals(1)
     }
 
-    @Test fun aShowInProgressIsNotSuggestedAgainAndUsualWaits() {
+    @Test fun titlesFromOnePlayerCanBeToldApartWithoutPictures() {
+        fun item(id: String, title: String, at: Long) = Watching.Item("com.netflix.ninja", id, title, null, null, null, null, 0, null,
+            20 * 60_000L, 90 * 60_000L, System.currentTimeMillis() - at)
+        s.watching = listOf(item("session-a", "Cloudrail", 1), item("session-b", "Night Harbour", 2))
+        settle()
+        // Once on its card, and once more in large type for the one that's selected.
+        rule.onAllNodesWithText("Cloudrail").assertCountEquals(2)
+        rule.onAllNodesWithText("Night Harbour").assertCountEquals(1)
+    }
+
+    @Test fun aShowInProgressIsNotSuggestedAgainAndUsualIsAnAlternative() {
         val pkg = "com.netflix.ninja"
         s.watching = listOf(Watching.Item(pkg, "first", "Show 1", 2, 4, null, null, 0, null,
             13 * 60_000L, 45 * 60_000L, System.currentTimeMillis()))
         s.shows = mapOf("Show 1" to Shows.Info(1, emptyMap(), null, null))
         s.usual = Usage.Usual("com.hulu.plus", "Most evenings")
         suggestions()
-        assertEquals(listOf("t-w-first", "t-title:t2"), s.rows[1].map { it.key })
+        assertEquals(listOf("t-w-first", "t-usual", "t-title:t2"), s.rows[1].map { it.key })
         assertTrue(s.tonight().none { it.key == "t-title:t1" })
         rule.onAllNodesWithText("S2 E4 · 32 min left · ends ", substring = true).assertCountEquals(1)
         s.watching = emptyList()

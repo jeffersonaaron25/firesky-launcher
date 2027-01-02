@@ -37,11 +37,21 @@
   </aside>
   <main>
     <h1 id="heading">Search</h1>
+    <div id="appField" hidden>
+      <span id="appMark" aria-hidden="true"></span>
+      <input type="text" id="appText" autocomplete="off" autocapitalize="off" maxlength="160" aria-label="Type on TV">
+      <button id="appSend" aria-label="Send text to TV" class="primary" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
+      </button>
+      <button id="appClose" aria-label="Close TV typing">×</button>
+    </div>
     <div id="field">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m16 16 5 5"/></svg>
       <input type="search" id="query" placeholder="Find a film or show" aria-label="Find a film or show" maxlength="160" autocomplete="off" enterkeyhint="search" disabled>
       <button id="clear" aria-label="Clear search" hidden>×</button>
     </div>
+    <div id="appTargets" role="group" aria-label="Search in an app" hidden></div>
+    <p id="restart" role="status" hidden></p>
     <div id="lists" role="group" aria-label="Library" hidden>
       <button data-list="saved" aria-pressed="true">Saved</button>
       <button data-list="rated" aria-pressed="false">Rated</button>
@@ -82,7 +92,7 @@
       <p id="copied" role="status"></p>
     </div>
     <p class="warning">The icon and link are keys to your TV. Don’t share either one.</p>
-    <button class="done primary">Done</button>
+    <button class="done primary">I’ve added it</button>
   </dialog>
   <dialog id="info" aria-labelledby="infoTitle">
     <button class="close" aria-label="Close title info" autofocus>×</button>

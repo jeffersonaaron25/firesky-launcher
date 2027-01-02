@@ -207,7 +207,8 @@ class DetailsTest {
                 listOf(DetailAct.PLAY, DetailAct.TRAILER, DetailAct.SAVE, DetailAct.SEEN))
         }
         for (c in listOf(resume, episode)) {
-            check(c, listOf(MenuAct.FINISH_BY, MenuAct.HIDE_CARD), listOf(DetailAct.PLAY, DetailAct.TRAILER))
+            val extra = if (c === resume) listOf(MenuAct.NOT_TONIGHT) else emptyList()
+            check(c, listOf(MenuAct.FINISH_BY) + extra + MenuAct.HIDE_CARD, listOf(DetailAct.PLAY, DetailAct.TRAILER))
         }
     }
 

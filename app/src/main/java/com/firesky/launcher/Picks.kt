@@ -114,6 +114,11 @@ object Picks {
             val tags = v.info.tags.distinctBy { it.id }.filter(::counts)
             val keywords = tags.count { it.role == "kw" }
             for (tag in tags) {
+                // Passing on a film says little about its country or language. Nor does watching
+                // films in English, as most of any catalogue is: every other film would qualify.
+                if (tag.role == "country" || tag.role == "language") {
+                    if (base <= 0 || v.saved || tag.id == "l:en") continue
+                }
                 val w = profile.getOrPut(tag.id) { Weight(tag.id, tag.name, tag.role, 0f, ArrayList()) }
                 val slight = (v.hidden || v.verdict == Taste.Verdict.LEFT) && tag.id.startsWith("p:")
                 val share = when {
@@ -133,6 +138,12 @@ object Picks {
                 else -> kotlin.math.sqrt(3f / support.coerceAtLeast(3))
             }
         }
+        // Require agreement across titles. Country is a tie-breaker only.
+        profile.values.removeAll { (it.role == "language" || it.role == "country") && it.from.size < 2 }
+        for (weight in profile.values) when (weight.role) {
+            "language" -> weight.w = (weight.w * .42f).coerceAtMost(1.4f)
+            "country" -> weight.w = (weight.w * .07f).coerceAtMost(.22f)
+        }
         return profile
     }
 
@@ -144,7 +155,8 @@ object Picks {
             .sortedByDescending { kotlin.math.abs(it.w) }
 
     /** The thread to give as the reason: the strongest one for it, and a genre only if there's nothing better. */
-    fun reason(th: List<Thread>): Thread? = th.firstOrNull { it.w > 0 && it.tag.role != "genre" } ?: th.firstOrNull { it.w > 0 }
+    fun reason(th: List<Thread>): Thread? = th.firstOrNull { it.w > 0 && it.tag.role != "genre" && it.tag.role != "country" }
+        ?: th.firstOrNull { it.w > 0 && it.tag.role == "genre" }
 
     internal fun names(l: List<String>) = if (l.size <= 1) l.joinToString() else l.dropLast(1).joinToString(", ") + " and " + l.last()
     private val PREFIX = mapOf("director" to "Directed by", "dp" to "Shot by", "writer" to "Written by", "music" to "Score by", "creator" to "From")
@@ -157,6 +169,7 @@ object Picks {
         val tail = if (good.size == 1) good[0].tail else ""
         val t = th.tag
         return when {
+            t.role == "language" -> "More in ${t.label}, like ${names(list)}"
             t.role == "kw" || t.role == "genre" -> "${t.name.replaceFirstChar { it.uppercase() }}, like ${names(list)}$tail"
             t.role == "actor" -> "${t.name}, from ${names(list)}$tail"
             good.all { it.role == t.role } -> "${PREFIX[t.role]} ${t.name}, as ${if (good.size == 1) "was" else "were"} ${names(list)}$tail"
@@ -342,7 +355,9 @@ object Picks {
             .sortedByDescending { profile.getValue(it.id).w }
         val people = tags.filter { it.id.startsWith("p:") }.take(3).map { it.tmdbId }
         val themes = tags.filter { it.role == "kw" }.take(3).map { it.tmdbId }
-        val discovered = Facts.discover(ctx, people, themes, providers)
+        val languages = profile.values.filter { it.role == "language" && it.w >= .6f }
+            .sortedByDescending { it.w }.take(2).map { it.name }
+        val discovered = Facts.discover(ctx, people, themes, providers, languages)
         val skyKeys = HashMap<String, MutableSet<String>>()
         if (providers.isNotEmpty()) for ((sky, words) in SKIES) {
             val ids = words.mapNotNull { Facts.keyword(ctx, it) }

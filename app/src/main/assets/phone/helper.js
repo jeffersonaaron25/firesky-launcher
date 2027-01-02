@@ -68,6 +68,7 @@ function showHelper() {
   }));
   helper.classList.toggle('point', !!guide.point);
   $('embedded').hidden = !guide.embedded;
+  helper.querySelector('.done').hidden = guide.embedded;
   $('copied').textContent = '';
   helper.showModal();
   // An icon can have its own storage. Give it the key in the fragment only during this sheet.
@@ -80,7 +81,8 @@ function forgetAddress() {
   if (helper.open) helper.close();
 }
 function offerHelper() {
-  const hidden = !credential || removed || fromIcon;
+  const hidden = !credential || removed || fromIcon ||
+    localStorage.getItem('firesky-kept') === credential.split('.')[0];
   const later = !hidden && localStorage.getItem('firesky-later') === credential.split('.')[0];
   $('keep').hidden = !later;
   $('invite').hidden = hidden || later;
@@ -108,5 +110,13 @@ for (const sheet of document.querySelectorAll('dialog')) {
     if (event.target === sheet && event.clientY < sheet.getBoundingClientRect().top) close();
   };
 }
+function rememberIcon() {
+  if (!credential || removed) return;
+  localStorage.setItem('firesky-kept', credential.split('.')[0]);
+  offerHelper();
+}
+helper.querySelector('.done').onclick = () => { rememberIcon(); forgetAddress(); };
+window.addEventListener('appinstalled', rememberIcon);
+window.addEventListener('storage', e => { if (e.key === 'firesky-kept') offerHelper(); });
 helper.onclose = () => { if (!helper.open) forgetAddress(); };
 window.addEventListener('pagehide', forgetAddress);

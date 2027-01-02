@@ -23,6 +23,8 @@ object Passed {
     const val REST_DAYS = 21
     /** Passed over this long ago, it starts again from nothing. */
     private const val FORGET_DAYS = 14
+    /** How the key of a title in progress starts. */
+    const val PROGRESS = "progress:"
     /** The day turns at 4 in the morning, so a late evening counts with the evening. */
     private const val DAY_STARTS_MS = 4 * 3_600_000L
 
@@ -96,6 +98,8 @@ object Passed {
         synchronized(all) {
             // Nothing to remember about a card long gone and not resting.
             all.entries.removeAll { (_, e) -> today - e.lastDay > 120 && today >= e.restUntil }
+            // Every new position in a title you're watching is a card of its own, and lasts a week at most.
+            all.entries.removeAll { (k, e) -> k.startsWith(PROGRESS) && today - e.lastDay > FORGET_DAYS }
             all.forEach { (k, e) -> o.put(k, JSONArray().put(e.days).put(e.lastDay).put(e.restFrom).put(e.restUntil).put(e.rests)) }
         }
         runCatching {
@@ -109,6 +113,22 @@ object Passed {
     fun resting(day: Long = today()): Set<String> {
         version
         return synchronized(all) { map().filterValues { it.resting(day) }.keys.toSet() }
+    }
+
+    /** Count completed viewing days only. Never move a selection during today's visit. */
+    internal fun ignored(key: String?, day: Long = today()): Int {
+        version
+        if (key == null) return 0
+        return synchronized(all) {
+            val e = map()[key] ?: return@synchronized 0
+            when {
+                e.resting(day) -> DAYS
+                day == e.lastDay && e.restFrom == day + 1 -> DAYS - 1
+                day - e.lastDay > FORGET_DAYS -> 0
+                day == e.lastDay -> (e.days - 1).coerceAtLeast(0)
+                else -> e.days
+            }
+        }
     }
 
     /** [keys] were in view while the home screen was in use. */

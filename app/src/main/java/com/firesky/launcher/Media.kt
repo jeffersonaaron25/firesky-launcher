@@ -23,8 +23,6 @@ object Resume {
 
     private val SKIP = setOf("com.spotify.tv.android", "com.amazon.bueller.music", BuildConfig.APPLICATION_ID)
 
-    private fun prefs(ctx: Context) = ctx.getSharedPreferences("resume", Context.MODE_PRIVATE)
-
     /** Prime playback is reported by its bare player; resuming should open the Prime Video app. */
     private val ALIAS = mapOf("com.amazon.avod" to "com.amazon.firebat")
 
@@ -39,7 +37,7 @@ object Resume {
     private fun positionNow(st: PlaybackState): Long? {
         if (st.state != PlaybackState.STATE_PLAYING || st.lastPositionUpdateTime <= 0) return st.position
         val gap = SystemClock.elapsedRealtime() - st.lastPositionUpdateTime
-        return if (gap > MAX_GAP_MS) null else st.position + (gap * st.playbackSpeed).toLong()
+        return if (gap !in 0..MAX_GAP_MS) null else st.position + (gap * st.playbackSpeed).toLong()
     }
 
     /**
@@ -49,30 +47,17 @@ object Resume {
      */
     fun save(ctx: Context, from: String, st: PlaybackState?, was: PlaybackState?, meta: MediaMetadata?) {
         val pkg = alias(from)
-        if (st == null || pkg in SKIP) return
+        if (pkg in SKIP) return
         if (pkg.startsWith("com.amazon.") && pkg != "com.amazon.firebat" && pkg != "com.amazon.firetv.youtube") return
-        val pos = when (st.state) {
+        val pos = when (st?.state) {
             PlaybackState.STATE_PLAYING, PlaybackState.STATE_PAUSED -> positionNow(st)
-            PlaybackState.STATE_STOPPED, PlaybackState.STATE_NONE -> was?.let(::positionNow)
+            null, PlaybackState.STATE_STOPPED, PlaybackState.STATE_NONE -> was?.let(::positionNow)
             else -> null
         } ?: return
         if (pos < 60_000) return
         val dur = meta?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
-        prefs(ctx).edit()
-            .putString("pkg", pkg).putLong("pos", pos).putLong("dur", dur)
-            .putLong("at", System.currentTimeMillis())
-            .apply()
+        PlaybackHistory.save(ctx, pkg, pos, dur, meta, System.currentTimeMillis())
         changed?.invoke()
-    }
-
-    /** Shown for 12 hours after you last watched, unless you were within 3 minutes of the end. */
-    fun get(ctx: Context): Info? {
-        val p = prefs(ctx)
-        val pkg = p.getString("pkg", null) ?: return null
-        val info = Info(pkg, p.getLong("pos", 0), p.getLong("dur", 0), p.getLong("at", 0))
-        if (System.currentTimeMillis() - info.savedAt > 12 * 3_600_000L) return null
-        if (info.durationMs > 0 && info.positionMs > info.durationMs - 180_000) return null
-        return info
     }
 }
 
@@ -117,18 +102,46 @@ class MediaListener : NotificationListenerService() {
     }
 
     private fun attach(list: List<MediaController>) {
+        // Some players drop the session instead of reporting a final pause.
+        // Only close controllers that disappeared, never the ones being reattached.
+        held.forEach { (controller, callback) ->
+            if (list.none { it.sessionToken == controller.sessionToken }) callback.onSessionDestroyed()
+        }
         detach()
         for (c in list) {
             val cb = object : MediaController.Callback() {
                 private var playing = c.playbackState?.takeIf { it.state == PlaybackState.STATE_PLAYING }
+                private var lastMeta = c.metadata
                 override fun onPlaybackStateChanged(state: PlaybackState?) {
-                    Resume.save(this@MediaListener, c.packageName, state, playing, c.metadata)
+                    val current = c.metadata
+                    Resume.save(this@MediaListener, c.packageName, state, playing, current ?: lastMeta)
+                    lastMeta = current
                     playing = state?.takeIf { it.state == PlaybackState.STATE_PLAYING }
                     Playing.report(c.packageName, state, c.metadata)
                     Music.report(c.packageName, state, c.metadata)
                 }
 
+                override fun onSessionDestroyed() {
+                    val last = playing ?: return
+                    playing = null
+                    Resume.save(this@MediaListener, c.packageName, null, last, lastMeta)
+                    Playing.report(c.packageName, null, null)
+                }
+
                 override fun onMetadataChanged(metadata: MediaMetadata?) {
+                    if (metadata != null) {
+                        val before = lastMeta
+                        lastMeta = metadata
+                        if (PlaybackHistory.another(before, metadata)) {
+                            // Something else is being opened. The position so far is the last title's.
+                            playing?.let { Resume.save(this@MediaListener, c.packageName, null, it, before) }
+                            playing = null
+                        } else {
+                            // Some players only supply the title after the pause callback.
+                            val paused = c.playbackState?.takeIf { it.state == PlaybackState.STATE_PAUSED }
+                            if (paused != null) Resume.save(this@MediaListener, c.packageName, paused, null, metadata)
+                        }
+                    }
                     Playing.report(c.packageName, c.playbackState, metadata)
                     Music.report(c.packageName, c.playbackState, metadata)
                 }
