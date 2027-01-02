@@ -28,15 +28,17 @@ internal object PhoneMedia {
             Base64.getEncoder().encodeToString(data.toByteArray())
     }
 
+    fun icon(image: ImageBitmap) = synchronized(icons) {
+        icons[image] ?: image.asAndroidBitmap().encode(true)?.also { icons[image] = it }
+    }
+
     suspend fun tiles(cards: List<Card>, apps: Map<String, AppEntry>) = withContext(Dispatchers.IO) {
         var budget = 512_000
         JSONArray(cards.map { c ->
             val result = JSONObject().put("ref", c.pkg ?: "input-${c.port}").put("title", c.title).put("input", c.port)
             val icon = apps[c.pkg]?.icon
             if (icon != null && budget > 0) {
-                val png = synchronized(icons) {
-                    icons[icon] ?: icon.asAndroidBitmap().encode(true)?.also { icons[icon] = it }
-                }
+                val png = PhoneMedia.icon(icon)
                 if (png != null && png.length <= budget) {
                     result.put("icon", png)
                     budget -= png.length
