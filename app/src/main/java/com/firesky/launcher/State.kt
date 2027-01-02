@@ -800,6 +800,20 @@ class HomeState {
         if (!id.startsWith("resume:")) layout?.name(id, title.takeIf { hide && it.isNotBlank() })
     }
 
+    /** The titles you chose yourself, whose words FireSky keeps. */
+    internal fun mine(): Set<String> = saved.keys + saidCards + hiddenCards.filter { it.startsWith("title:") && hiddenName(it) != null }
+
+    /** What TMDB says now about one of them, or null when its words have been kept for as long as they may be. */
+    internal fun renewed(key: String, now: Upkeep.Renewed?) {
+        saved[key]?.let { t ->
+            val film = key.startsWith("title:m")
+            val next = if (now == null) t.copy(title = if (film) "A saved film" else "A saved show", backdrop = null, minutes = 0)
+                else t.copy(title = now.title, backdrop = now.backdrop ?: t.backdrop, minutes = now.minutes.takeIf { it > 0 } ?: t.minutes)
+            if (next != t) keepSaved(saved + (key to next))
+        }
+        if (key in hiddenCards) layout?.name(key, now?.title)
+    }
+
     internal fun rate(key: String, title: String, pkg: String, liked: Boolean?) {
         if (liked != null) unsave(key)
         Taste.say(key, title, pkg, liked)

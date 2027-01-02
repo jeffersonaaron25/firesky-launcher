@@ -160,6 +160,8 @@ class MainActivity : ComponentActivity(), Actions {
         s.wx = Weather.cached(this)
         lifecycleScope.launch { snapshotFlow { s.wx }.collect { briefWeather() } }
         setContent { Home(s, this) }
+        // Without a TMDB key nothing below runs, and what an old one brought still has to go in time.
+        lifecycleScope.launch(Dispatchers.IO) { delay(UPKEEP_AFTER_MS); Upkeep.sweep(applicationContext) }
         // Netflix tells Fire TV what you're watching when it likes, often just after you leave it.
         Watching.changed = { runOnUiThread { lifecycleScope.launch { loadWatching() } } }
         Resume.changed = { runOnUiThread { if (SystemClock.uptimeMillis() < resumeUntil) lifecycleScope.launch { loadWatching() } } }
@@ -641,6 +643,13 @@ class MainActivity : ComponentActivity(), Actions {
                 s.saved.keys.take(HomeState.MAX_CARDS).forEach { listed += "t-$it" }
                 s.thumbs.keys.filter { it.startsWith("t-title:") && it !in listed }.forEach { s.thumbs.remove(it); s.hues.remove(it) }
             }
+            // Once a day, and last: what TMDB's terms ask of anything kept for a long time.
+            if (Prefs.chosen(UPKEEP_DAY) != Passed.today().toString()) {
+                Prefs.set(UPKEEP_DAY, Passed.today().toString())
+                Upkeep.sweep(ctx)
+                val mine = withContext(Dispatchers.Main) { s.mine() }
+                Upkeep.renew(ctx, mine) { key, now -> runOnUiThread { s.renewed(key, now) } }
+            }
             // Wikidata turned some titles down. In a minute it answers again, and the cards find their links.
             if (Tmdb.owing && linksJob?.isActive != true) linksJob = lifecycleScope.launch(Dispatchers.IO) { delay(LINKS_AFTER_MS); Tmdb.askAgain() }
             val title = s.kodi?.title ?: return@launch
@@ -866,6 +875,8 @@ class MainActivity : ComponentActivity(), Actions {
         /** Room around the clock for its glow and the weather chip growing when selected. */
         const val PAD = 24
         const val RESUME_GRACE_MS = 2000L
+        const val UPKEEP_DAY = "upkeep.day"
+        const val UPKEEP_AFTER_MS = 90_000L
         const val SETTLE_FRAMES = 6
         /** How long after the last thing you said about a title the picks are learned again. */
         const val RELEARN_AFTER_MS = 20_000L

@@ -188,7 +188,7 @@ class SettingsTest {
 
     @Test fun creditsCarryTmdbsOwnWordsAndLogo() {
         show(SettingsPage.ABOUT)
-        press(Key.DirectionDown); press(Key.DirectionDown); press(Key.DirectionCenter); settle(); settle()
+        press(Key.DirectionDown); press(Key.DirectionDown); press(Key.DirectionCenter); rule.waitForIdle(); settle()
         texts("is not endorsed, certified, or otherwise approved by TMDB", 1)
         rule.onAllNodesWithContentDescription("TMDB").assertCountEquals(1)
         texts("JustWatch", 2)

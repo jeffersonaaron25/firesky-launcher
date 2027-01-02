@@ -245,6 +245,11 @@ object Details {
         return if (fresh(ctx, key)) cached(ctx, key) else fetch(ctx, movie, id) ?: cached(ctx, key)
     }
 
+    fun expire(ctx: Context, before: Long) = synchronized(this) {
+        val a = all(ctx)
+        if (Upkeep.expire(a, before)) runCatching { file(ctx).writeText(a.toString()) }
+    }
+
     /** Drops what's kept, after the country or language changes. */
     fun forget(ctx: Context) = synchronized(this) { held = null; file(ctx).delete() }
 }

@@ -162,6 +162,15 @@ object Facts {
 
     fun cached(ctx: Context, key: String): Info? = synchronized(this) { all(ctx).optJSONObject(key) }?.let { fromJson(key, it) }
 
+    @Synchronized
+    fun expire(ctx: Context, before: Long) {
+        if (Upkeep.expire(all(ctx), before)) { dirty = true; flush(ctx) }
+        val names = matches(ctx)
+        if (Upkeep.expire(names, before)) matchFile(ctx).writeText(names.toString())
+        val extra = runCatching { JSONObject(extraFile(ctx).readText()) }.getOrNull() ?: return
+        if (Upkeep.expire(extra, before)) extraFile(ctx).writeText(extra.toString())
+    }
+
     /** What's kept, or else asked for. An old answer still serves if TMDB can't be reached. Off the main thread. */
     fun get(ctx: Context, key: String, failed: (Throwable) -> Unit = {}): Info? {
         val old = cached(ctx, key)
