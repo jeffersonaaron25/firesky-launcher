@@ -162,7 +162,7 @@ class MainActivity : ComponentActivity(), Actions {
         setContent { Home(s, this) }
         // Netflix tells Fire TV what you're watching when it likes, often just after you leave it.
         Watching.changed = { runOnUiThread { lifecycleScope.launch { loadWatching() } } }
-        Resume.changed = { runOnUiThread { if (SystemClock.uptimeMillis() < resumeUntil) s.resume = Resume.get(this) } }
+        Resume.changed = { runOnUiThread { if (SystemClock.uptimeMillis() < resumeUntil) lifecycleScope.launch { loadWatching() } } }
         // An app installed while the home screen is showing appears on it. One installed while
         // you're elsewhere is picked up on the way back.
         Apps.changed = { runOnUiThread { if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) reloadApps() } }
@@ -280,7 +280,7 @@ class MainActivity : ComponentActivity(), Actions {
         // position in that case, and accept late reports for the usual two seconds.
         if (away && !stopped) {
             resumeUntil = SystemClock.uptimeMillis() + RESUME_GRACE_MS
-            s.resume = Resume.get(this)
+            lifecycleScope.launch { loadWatching() }
         }
         s.back()
         when {
@@ -510,11 +510,11 @@ class MainActivity : ComponentActivity(), Actions {
             val k = kodi.await()
             val w = watching.await()
             // Read last, to give the app you just left the longest to say where you stopped.
-            val resume = withContext(Dispatchers.Default) { Resume.get(ctx) }
+            val resumes = withContext(Dispatchers.Default) { PlaybackHistory.unnamed(ctx) }
             s.kodi = k
             showWatching(w)
             s.lastUsed = u.last
-            s.resume = resume
+            s.resumes = resumes
             s.usual = u.usual
             s.useMinutes = u.minutes
             kodiAgain(u.history)
@@ -539,23 +539,45 @@ class MainActivity : ComponentActivity(), Actions {
     }
 
     /** What you're partway through, by name, and each one's picture. */
-    private suspend fun loadWatching() = showWatching(withContext(Dispatchers.IO) { Watching.latest(this@MainActivity) })
+    private suspend fun loadWatching() {
+        val (items, positions) = withContext(Dispatchers.IO) {
+            Watching.latest(this@MainActivity) to PlaybackHistory.unnamed(this@MainActivity)
+        }
+        showWatching(items)
+        s.resumes = positions
+    }
 
     private fun showWatching(items: List<Watching.Item>) {
         s.watching = if (Watching.hidden) emptyList() else items
+        val current = s.watching.map { it.key }.toSet()
+        s.thumbs.keys.filter { it.startsWith("t-w-session-") && it !in current }.forEach {
+            s.thumbs.remove(it)
+            s.hues.remove(it)
+        }
         // How much is left of each show's season, and what's coming, from TMDB.
         lifecycleScope.launch(Dispatchers.IO) {
-            val found = s.watching.mapNotNull { w -> Shows.refresh(this@MainActivity, w.title, w.season)?.let { w.title to it } }.toMap()
+            val found = s.watching.mapNotNull { w ->
+                // A media-session title can be a film or the episode name.
+                // Don't replace it with the first similarly named TMDB show.
+                if (w.id.startsWith("session-")) return@mapNotNull null
+                Shows.refresh(this@MainActivity, w.title, w.season)?.let { w.title to it }
+            }.toMap()
             if (found.isNotEmpty()) withContext(Dispatchers.Main) { s.shows = s.shows + found }
         }
         if (watchArtJob?.isActive == true) return
         watchArtJob = lifecycleScope.launch(Dispatchers.IO) {
             for (w in s.watching) {
-                val url = w.art ?: continue
                 if (w.key in s.thumbs) continue
-                val name = "w-" + Integer.toHexString(url.hashCode()) + ".jpg"
-                val art = Tmdb.fetch(this@MainActivity, url, name)?.let(Tmdb::card) ?: continue
-                withContext(Dispatchers.Main) { s.hues[w.key] = Color(art.accent); s.thumbs[w.key] = art.thumb }
+                val file = w.art?.let { url ->
+                    Tmdb.fetch(this@MainActivity, url, "w-" + Integer.toHexString(url.hashCode()) + ".jpg")
+                } ?: PlaybackHistory.picture(this@MainActivity, w)
+                val art = file?.let(Tmdb::card) ?: continue
+                withContext(Dispatchers.Main) {
+                    if (s.watching.any { it.key == w.key }) {
+                        s.hues[w.key] = Color(art.accent)
+                        s.thumbs[w.key] = art.thumb
+                    }
+                }
             }
         }
     }

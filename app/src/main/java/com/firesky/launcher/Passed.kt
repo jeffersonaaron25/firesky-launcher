@@ -111,6 +111,22 @@ object Passed {
         return synchronized(all) { map().filterValues { it.resting(day) }.keys.toSet() }
     }
 
+    /** Count completed viewing days only. Never move a selection during today's visit. */
+    internal fun ignored(key: String?, day: Long = today()): Int {
+        version
+        if (key == null) return 0
+        return synchronized(all) {
+            val e = map()[key] ?: return@synchronized 0
+            when {
+                e.resting(day) -> DAYS
+                day == e.lastDay && e.restFrom == day + 1 -> DAYS - 1
+                day - e.lastDay > FORGET_DAYS -> 0
+                day == e.lastDay -> (e.days - 1).coerceAtLeast(0)
+                else -> e.days
+            }
+        }
+    }
+
     /** [keys] were in view while the home screen was in use. */
     fun seen(keys: Collection<String>) {
         val c = app ?: return

@@ -35,6 +35,8 @@ object Watching {
         val progressMs: Long,
         val durationMs: Long,
         val watchedAt: Long,
+        /** An exact, previously resolved title. A session cannot supply its own URL. */
+        val knownKey: String? = null,
     ) {
         val key get() = "t-w-$id"
 
@@ -242,11 +244,25 @@ object Watching {
     fun of(ctx: Context, pkg: String, now: Long = System.currentTimeMillis()): List<Item> =
         all(ctx).filter { Resume.alias(it.pkg) == Resume.alias(pkg) && now - it.watchedAt < MAX_AGE_MS }
 
-    /** The one most recently watched in each app, if it was this week. */
-    fun latest(ctx: Context, now: Long = System.currentTimeMillis()): List<Item> = all(ctx)
-        .groupBy { it.pkg }
-        .mapNotNull { (_, l) -> l.maxByOrNull { it.watchedAt } }
-        .filter { now - it.watchedAt < MAX_AGE_MS }
+    /** Prefer the provider's real link and episode data. A more recent session
+     * can advance progress while the provider catches up. */
+    fun latest(ctx: Context, now: Long = System.currentTimeMillis()): List<Item> {
+        val provider = all(ctx).filter {
+            now - it.watchedAt in 0 until MAX_AGE_MS && (it.durationMs <= 0 || it.progressMs < it.durationMs)
+        }
+        val sessions = PlaybackHistory.named(ctx, now).toMutableList()
+        val combined = provider.map { item ->
+            val sample = sessions.firstOrNull { it.pkg == item.pkg && it.title.equals(item.title, true) }
+                ?: return@map item
+            sessions.remove(sample)
+            if (sample.watchedAt <= item.watchedAt) return@map item
+            if (sample.episode != null && (item.episode != sample.episode || item.season != sample.season)) return@map sample
+            if (item.episode != null && sample.episode == null) return@map item
+            Item(item.pkg, item.id, item.title, item.season, item.episode, item.art, item.link, item.linkUntil,
+                item.page, sample.progressMs, sample.durationMs.takeIf { it > 0 } ?: item.durationMs, sample.watchedAt)
+        }
+        return (combined + sessions).sortedByDescending { it.watchedAt }.distinctBy { it.key }.take(12)
+    }
 
     /** Every list as last saved, whatever its age. */
     fun everything(ctx: Context): List<Item> = all(ctx)

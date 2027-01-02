@@ -28,7 +28,7 @@ internal fun HomeState.nextAction(first: Card? = tonight().firstOrNull()): NextA
     val w = watchingFor(c)
     val label = when {
         play.link == null -> "Open $service"
-        play.link == w?.page -> "View ${c.title} on $service"
+        play.opensPage -> "View ${c.title} on $service"
         else -> "Resume ${c.title}"
     }
     return NextAction(label, c, play.link, w?.let { "${it.season}/${it.episode}" })
