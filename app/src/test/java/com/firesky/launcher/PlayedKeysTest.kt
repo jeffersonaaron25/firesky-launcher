@@ -138,7 +138,7 @@ class PlayedKeysTest {
         assertEquals(listOf(dock[2]), opened)
     }
 
-    @Test fun fastOkAfterNotTonightOpensOnlyTheReplacement() {
+    @Test fun fastOkAfterSkipTonightOpensOnlyTheReplacement() {
         s.titles = (1..3).map { Tmdb.Item(it, true, "Film $it", true, s.apps.first().pkg, "/$it.jpg", 10.0 - it, null) }
         val art = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
         s.titles.forEach { s.thumbs["t-${it.key}"] = art }

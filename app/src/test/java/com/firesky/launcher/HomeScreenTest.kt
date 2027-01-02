@@ -9,7 +9,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
@@ -332,125 +331,13 @@ class HomeScreenTest {
         settle()
     }
 
-    @Test fun finishByLetsYouCycleWithoutMovingHomeAndBackRestoresTheOpener() {
-        episodes()
-        press(Key.DirectionRight)
-        chooseOption("Finish by…")
-        assertFalse(s.plain)
-        rule.onAllNodesWithText("Sky at ", substring = true).assertCountEquals(0)
-        rule.onAllNodesWithText("Ends around", substring = true).assertCountEquals(1)
-        rule.onAllNodesWithText("min to spare", substring = true).assertCountEquals(1)
-        rule.onAllNodesWithText("Resume on Netflix", substring = true).assertCountEquals(1)
-        press(Key.DirectionDown)
-        rule.onAllNodesWithText("Resume on Prime Video", substring = true).assertCountEquals(1)
-        press(Key.Back)
-        assertTrue(s.plain)
-        assertEquals("t-w-Second", s.focusAt)
-        assertTrue(opened.isEmpty())
-    }
-
-    @Test fun finishByInfoReturnsToTheSameChoiceAndCanPlayIt() {
-        episodes()
-        chooseOption("Finish by…")
-        press(Key.DirectionDown)
-        rule.onAllNodesWithText("Info", substring = true).assertCountEquals(1)
-        rule.onAllNodesWithText("Play/Pause", substring = true).assertCountEquals(0)
-        rule.onAllNodesWithContentDescription("Play/Pause").assertCountEquals(1)
-        press(Key.DirectionCenter); settle()
-        assertTrue(opened.isEmpty())
-        assertEquals("t-w-Second", s.detail?.card?.key)
-        rule.onAllNodesWithText("S2 E4", substring = true).assertCountEquals(1)
-        press(Key.Back); settle()
-        assertNull(s.detail)
-        assertEquals("t-w-Second", s.finishBy?.selected?.card?.key)
-        press(Key.DirectionCenter); press(Key.MediaPlayPause)
-        assertEquals(listOf("t-w-Second"), opened)
-        assertTrue(s.plain)
-    }
-
-    @Test fun finishByUpWrapsAndChangingTheTimeKeepsTheChosenTitleThroughInfo() {
-        episodes()
-        chooseOption("Finish by…")
-        rule.onAllNodesWithText("1 of 2", substring = true).assertCountEquals(1)
-        press(Key.DirectionUp)
-        assertEquals("t-w-Second", s.finishBy?.selected?.card?.key)
-        press(Key.DirectionRight)
-        rule.onAllNodesWithText("2 of 2", substring = true).assertCountEquals(1)
-        rule.onAllNodesWithContentDescription("Up for previous, down for next", substring = true).assertCountEquals(1)
-        val deadline = s.finishBy!!.deadline
-        press(Key.DirectionCenter); settle()
-        assertEquals("t-w-Second", s.detail?.card?.key)
-        press(Key.Back); settle()
-        assertEquals(deadline, s.finishBy?.deadline)
-        rule.onAllNodesWithText("2 of 2", substring = true).assertCountEquals(1)
-        press(Key.DirectionDown)
-        assertEquals("t-w-First", s.finishBy?.selected?.card?.key)
-        assertTrue(opened.isEmpty())
-    }
-
-    @Test fun browsingInEitherDirectionCancelsAPendingPlayPress() {
-        episodes()
-        chooseOption("Finish by…")
-        for (direction in listOf(Key.DirectionDown, Key.DirectionUp)) {
-            rule.onRoot().performKeyInput {
-                keyDown(Key.MediaPlayPause)
-                pressKey(direction)
-                keyUp(Key.MediaPlayPause)
-            }
-            settle()
-            assertTrue(opened.isEmpty())
-        }
-        assertEquals("t-w-First", s.finishBy?.selected?.card?.key)
-    }
-
-    @Test fun playInFinishByInfoRechecksTheSelectionBeforeOpening() {
-        episodes()
-        chooseOption("Finish by…")
-        press(Key.DirectionCenter)
-        assertNotNull(s.detail)
-        s.watching = s.watching.drop(1)
-        settle()
-        press(Key.MediaPlayPause)
-        assertNull(s.detail)
-        assertTrue(opened.isEmpty())
-        assertEquals("t-w-Second", s.finishBy?.selected?.card?.key)
-        press(Key.MediaPlay)
-        assertEquals(listOf("t-w-Second"), opened)
-    }
-
-    @Test fun finishByLaunchesOnlyTheChosenTitleAndLeavesNoChooserBehind() {
-        episodes()
-        chooseOption("Finish by…")
-        press(Key.DirectionRight)
-        press(Key.DirectionDown)
-        press(Key.MediaPlayPause)
-        press(Key.MediaPlayPause)
-        assertEquals(listOf("t-w-Second"), opened)
-        assertTrue(s.plain)
-        s.back()
-        settle()
-        assertEquals("t-w-Second", s.focusAt)
-    }
-
-    @Test fun aReplacementCannotInheritTheOkPressInFinishBy() {
-        episodes()
-        chooseOption("Finish by…")
-        s.watching = s.watching.drop(1)
-        settle()
-        press(Key.DirectionCenter)
-        assertTrue(opened.isEmpty())
-        assertNull(s.detail)
-        press(Key.MediaPlayPause)
-        assertEquals(listOf("t-w-Second"), opened)
-    }
-
-    @Test fun notTonightReplacesThePickWithoutLearningAndBackUndoesIt() {
+    @Test fun skipTonightReplacesThePickWithoutLearningAndBackUndoesIt() {
         suggestions(3)
         press(Key.DirectionRight)
         val first = s.focusAt
         var learns = 0
         s.relearn = { learns++ }
-        chooseOption("Not tonight")
+        chooseOption("Skip tonight")
         assertEquals("t-title:t2", s.focusAt)
         assertEquals(2, s.tonight().count { it.kind == Kind.TITLE })
         assertTrue(s.saidCards.isEmpty() && s.hiddenCards.isEmpty())
@@ -483,8 +370,8 @@ class HomeScreenTest {
         assertFalse(s.browsing)
     }
 
-    @Test fun notTonightSelectsThePickThatTakesItsPlaceEvenFromAnotherService() =
-        removingThePickKeepsTheRowShort { chooseOption("Not tonight") }
+    @Test fun skipTonightSelectsThePickThatTakesItsPlaceEvenFromAnotherService() =
+        removingThePickKeepsTheRowShort { chooseOption("Skip tonight") }
 
     @Test fun notInterestedSelectsThePickThatTakesItsPlace() =
         removingThePickKeepsTheRowShort { chooseOption("Not interested") }
@@ -523,51 +410,10 @@ class HomeScreenTest {
         assertEquals(setOf("title:t1"), s.saidCards)
     }
 
-    @Test fun finishByWillNotPromiseAWholeSeasonFitsUsingItsAverage() {
-        s.resume = null
-        suggestions(1)
-        s.details = mapOf("title:t1" to Details.Info("title:t1", "Show 1", "", "", "", "",
-            emptyList(), 0.0, 0, emptyList(), "", null, minutes = 20))
-        settle()
-        chooseOption("Finish by…")
-        rule.onAllNodesWithText("No known running times").assertCountEquals(1)
-        press(Key.DirectionCenter)
-        assertTrue(opened.isEmpty())
-    }
-
-    @Test fun tooShortAWindowOffersALaterTimeBeforeItCanLaunch() {
-        s.resume = null
-        s.apps = s.apps + app(Kodi.PKG, "Kodi", 0xFF5050BB)
-        s.kodi = Kodi.Item("Film", "file:///film", 0.0, 70 * 60.0, 100L)
-        settle()
-        chooseOption("Finish by…")
-        rule.onAllNodesWithText("No match by ", substring = true).assertCountEquals(1)
-        press(Key.MediaPlayPause)
-        rule.onAllNodesWithText("No match by ", substring = true).assertCountEquals(1)
-        press(Key.DirectionCenter)
-        assertTrue(opened.isEmpty())
-        rule.onAllNodesWithText("Play on Kodi", substring = true).assertCountEquals(1)
-        press(Key.MediaPlayPause)
-        assertEquals(listOf("t-kodi"), opened)
-    }
-
-    @Test fun aFreshEpisodeNeedsItsOwnRuntime() {
-        episodes()
-        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
-        s.watching = s.watching.take(1)
-        s.shows = mapOf("First" to Shows.Info(123, mapOf(2 to listOf(10, 10, 10, 10, 31)), null, Shows.Ep(2, 5, today)))
-        settle()
-        chooseOption("Finish by…")
-        press(Key.DirectionDown)
-        rule.onAllNodesWithText("31 min", substring = true).assertCountEquals(1)
-        press(Key.MediaPlayPause)
-        assertEquals(listOf("t-new-123"), opened)
-    }
-
-    @Test fun notTonightSurvivesARestartUntilTheNextViewingDay() {
+    @Test fun skipTonightSurvivesARestartUntilTheNextViewingDay() {
         suggestions(3)
         press(Key.DirectionRight)
-        chooseOption("Not tonight")
+        chooseOption("Skip tonight")
         settle(6000)
         press(Key.Back)
         val restored = HomeState().apply {
@@ -579,48 +425,6 @@ class HomeScreenTest {
             Passed.trial(1)
             assertEquals("t-title:t1", restored.tonight().first().key)
         } finally { Passed.trial(null) }
-    }
-
-    @Test fun pressingOkAcrossAChangeOfSelectionRequiresAFreshPress() {
-        episodes()
-        chooseOption("Finish by…")
-        rule.onRoot().performKeyInput {
-            keyDown(Key.DirectionCenter)
-            pressKey(Key.DirectionDown)
-            keyUp(Key.DirectionCenter)
-        }
-        settle()
-        assertTrue(opened.isEmpty())
-        assertNull(s.detail)
-        press(Key.MediaPlayPause)
-        assertEquals(listOf("t-w-Second"), opened)
-    }
-
-    @Test fun theChooserNeverBecomesTheHomePictureOnIdle() {
-        episodes()
-        chooseOption("Finish by…")
-        var captured = false
-        s.beforeIdle = { captured = true }
-        s.goIdle()
-        assertFalse(captured)
-        press(Key.DirectionCenter)
-        assertTrue(s.plain)
-        assertTrue(opened.isEmpty())
-    }
-
-    @Test fun aFilmSetAsideOnHomeIsAlsoAbsentFromFinishBy() {
-        episodes()
-        s.titles = listOf(Tmdb.Item(1, true, "Short", true, s.apps.first().pkg, "/a", 1.0, null))
-        s.thumbs["t-title:m1"] = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
-        s.details = mapOf("title:m1" to Details.Info("title:m1", "Short", "", "", "", "",
-            emptyList(), 0.0, 0, emptyList(), "", null, 20))
-        settle()
-        assertTrue(s.choices().any { it.card.title == "Short" })
-        repeat(2) { press(Key.DirectionRight) }
-        chooseOption("Not tonight")
-        assertFalse(s.choices().any { it.card.title == "Short" })
-        press(Key.Back)
-        assertTrue(s.choices().any { it.card.title == "Short" })
     }
 
     @Test fun onlyOneSuggestionUntilYouAskForMore() {

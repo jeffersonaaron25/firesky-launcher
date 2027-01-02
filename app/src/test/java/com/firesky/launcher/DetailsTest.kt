@@ -203,12 +203,12 @@ class DetailsTest {
             assertEquals(buttons, Detail.acts(c, info, youtube = true))
         }
         for (c in listOf(offered, offered.copy(saved = true))) {
-            check(c, listOf(MenuAct.FINISH_BY, MenuAct.NOT_TONIGHT, MenuAct.NOT_INTERESTED),
+            check(c, listOf(MenuAct.SKIP_TONIGHT, MenuAct.NOT_INTERESTED),
                 listOf(DetailAct.PLAY, DetailAct.TRAILER, DetailAct.SAVE, DetailAct.SEEN))
         }
         for (c in listOf(resume, episode)) {
-            val extra = if (c === resume) listOf(MenuAct.NOT_TONIGHT) else emptyList()
-            check(c, listOf(MenuAct.FINISH_BY) + extra + MenuAct.HIDE_CARD, listOf(DetailAct.PLAY, DetailAct.TRAILER))
+            val extra = if (c === resume) listOf(MenuAct.SKIP_TONIGHT) else emptyList()
+            check(c, extra + MenuAct.HIDE_CARD, listOf(DetailAct.PLAY, DetailAct.TRAILER))
         }
     }
 

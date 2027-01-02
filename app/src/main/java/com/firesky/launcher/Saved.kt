@@ -13,7 +13,7 @@ internal data class SavedTitle(
     val key: String, val title: String, val pkg: String, val link: String?, val backdrop: String?,
     val minutes: Int, val day: Long,
 ) {
-    // The title page and Home still agree with Finish by if TMDB's cached answer was evicted.
+    // The title page and Home still agree if TMDB's cached answer was evicted.
     fun fallback() = Details.Info(key, title, "", "", "",
         if (key.startsWith("title:m")) Details.duration(minutes) else "",
         emptyList(), 0.0, 0, emptyList(), "", null, minutes)

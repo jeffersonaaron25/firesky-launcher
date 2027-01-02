@@ -407,21 +407,18 @@ class MainActivity : ComponentActivity(), Actions {
         landing = false
         main.removeCallbacks(landAnyway)
         leftAt = s.focusAt
-        leftPlain = s.plain && !leavingChooser
+        leftPlain = s.plain
         // The picture for next time is taken once Android has been told this screen has stepped
         // aside, so the app that's opening isn't kept waiting while it's made.
-        // A future sky and the chooser must never become the next instant Home picture.
-        if (leavingChooser || s.finishBy != null || s.brief != null) {
+        // The brief must never become the next instant Home picture.
+        if (s.brief != null) {
             Backdrop.home = null
             Backdrop.shape = null
         } else main.post(snapNow)
-        leavingChooser = false
-        s.finishBy = null
         s.live?.pause()
     }
 
     private val snapNow = Runnable { snap() }
-    private var leavingChooser = false
 
     /**
      * Keeps a picture of the home screen to put up the moment Home is pressed, so it's there at once
@@ -673,9 +670,6 @@ class MainActivity : ComponentActivity(), Actions {
 
     /** Lettering read recently, so going back to a page doesn't read it again. */
     private val logos = LogoCache()
-    /** Finish by reads one at a time. Only from disk: a download has no time limit, and behind one
-     * that's stuck, no title there would get its lettering. */
-    private val logoReader = Dispatchers.IO.limitedParallelism(1)
 
     override fun cachedLogo(path: String) = logos[path]
 
@@ -685,16 +679,13 @@ class MainActivity : ComponentActivity(), Actions {
      * A title's lettering, kept clear so it sits on the picture. Lettering that's mostly dark would
      * vanish against the dark side of the page, so that keeps the name in type instead.
      */
-    override suspend fun logo(path: String, cachedOnly: Boolean): ImageBitmap? = withContext(if (cachedOnly) logoReader else Dispatchers.IO) {
+    override suspend fun logo(path: String): ImageBitmap? = withContext(Dispatchers.IO) {
         when (val logo = logos[path]) {
             is Logo.Ready -> return@withContext logo.image
             Logo.Text -> return@withContext null
             Logo.Unloaded -> Unit
         }
-        // The chooser can run before prefetch finishes. A miss mustn't block the title page later.
-        val file = if (cachedOnly) Tmdb.cachedArt(this@MainActivity, logoName(path))
-            else Tmdb.fetch(this@MainActivity, LOGO_URL + path, logoName(path))
-        if (file == null) return@withContext null
+        val file = Tmdb.fetch(this@MainActivity, LOGO_URL + path, logoName(path)) ?: return@withContext null
         val got = runCatching { BitmapFactory.decodeFile(file.path) }.getOrNull()
             ?.takeIf { Tmdb.light(it) }?.asImageBitmap()
         logos[path] = got
@@ -775,9 +766,7 @@ class MainActivity : ComponentActivity(), Actions {
 
     /** Straight into the app: its own screen appears over this one as it starts. */
     private fun leave(c: Card, trailer: Boolean = false, go: () -> Boolean) {
-        val fromChooser = s.finishBy != null
         opened = s.tryLaunch(c, trailer, go)
-        leavingChooser = opened && fromChooser
         if (!opened) return
         // Some things, like switching input, may never take this screen away.
         lifecycleScope.launch {

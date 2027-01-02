@@ -94,7 +94,7 @@ internal class Playback(
 }
 
 enum class MenuAct(val label: String) {
-    FINISH_BY("Finish by…"), NOT_TONIGHT("Not tonight"),
+    SKIP_TONIGHT("Skip tonight"),
     MOVE("Move"), HIDE("Hide"), HIDE_CARD("Hide this"), RESET("Reset the dock"), AMAZON("Amazon home"), FIRESKY("FireSky settings"),
     ADD_DOCK("Add to dock"), UNDOCK("Remove from dock"), HIDE_APP("Hide from All apps"),
     NOT_INTERESTED("Not interested")
@@ -226,7 +226,6 @@ class HomeState {
     /** A newer release, downloaded and waiting for you to say install. */
     var update by mutableStateOf<Updater.Ready?>(null)
     var menu by mutableStateOf<TileMenu?>(null)
-    internal var finishBy by mutableStateOf<FinishBy?>(null)
     var menuIndex by mutableIntStateOf(0)
     /** The press that opened the menu is still down; its release mustn't pick anything. */
     var menuArmed = false
@@ -361,8 +360,7 @@ class HomeState {
         closePhones()
         if (idle) return
         endUndo()
-        if (finishBy == null) beforeIdle?.invoke()
-        finishBy = null
+        beforeIdle?.invoke()
         idle = true
         brief = null
     }
@@ -421,11 +419,9 @@ class HomeState {
         layout?.saved = titles
     }
 
-    /** Keep one featured suggestion. Right reveals saved titles before the rest of discovery.
-     * Finish by instead gives saved films first refusal after Continue and new episodes. */
+    /** Keep one featured suggestion. Right reveals saved titles before the rest of discovery. */
     fun tonight(
-        limit: Int = rowLimit,
-        savedFirst: Boolean = false,
+        limit: Int = MAX_CARDS,
         hasArt: (String) -> Boolean = { "t-$it" in thumbs },
     ): List<Card> {
         settingsTick
@@ -544,7 +540,7 @@ class HomeState {
             Card("t-${t.key}", Kind.TITLE, t.pkg, if (t.isNew) "New" else "Trending", t.title, "", hues["t-${t.key}"] ?: a.hue, hideId = t.key, link = t.link ?: Links.to(t.pkg, t.key),
                 reasonId = if (t.isNew) "new" else "trending", subject = if (t.isNew) "New releases" else "Trending titles")
         }
-        val featured = if (savedFirst) null else suggestions.firstOrNull()
+        val featured = suggestions.firstOrNull()
         return buildList {
             addAll(mine)
             if (featured != null) add(bookmarks[featured.hideId] ?: featured)
@@ -646,14 +642,14 @@ class HomeState {
             c.dockId == "settings" -> listOf(MenuAct.FIRESKY, MenuAct.MOVE, MenuAct.AMAZON)
             c.dockId == "all" -> listOf(MenuAct.MOVE)
             c.dockId != null -> listOf(MenuAct.MOVE, MenuAct.HIDE)
-            c.hideId?.startsWith("title:") == true -> listOf(MenuAct.NOT_TONIGHT, MenuAct.NOT_INTERESTED)
+            c.hideId?.startsWith("title:") == true -> listOf(MenuAct.SKIP_TONIGHT, MenuAct.NOT_INTERESTED)
             c.continuing && c.hasTitle && !c.unstartedEpisode && c.hideId != null ->
-                listOf(MenuAct.NOT_TONIGHT, MenuAct.HIDE_CARD)
+                listOf(MenuAct.SKIP_TONIGHT, MenuAct.HIDE_CARD)
             c.hideId != null -> listOf(MenuAct.HIDE_CARD)
             else -> return
         } + if (c.dockId != null && edited && !c.key.startsWith("all-")) listOf(MenuAct.RESET) else emptyList()
         menuIndex = 0; menuArmed = false
-        menu = TileMenu(c, if (c.hasTitle) listOf(MenuAct.FINISH_BY) + items else items)
+        menu = TileMenu(c, items)
     }
 
     /** Moves a dock tile one place along. */
@@ -669,7 +665,7 @@ class HomeState {
     }
 
     /** A one-night choice never goes into the hidden list or the taste profile. */
-    fun notTonight(c: Card) {
+    fun skipTonight(c: Card) {
         val id = c.hideId?.takeIf { it.startsWith("title:") || c.continuing } ?: return
         replacing(c) {
             skipped = skippedToday + id
@@ -772,31 +768,11 @@ class HomeState {
     /** You've seen [c]'s title somewhere else, and [liked] it or not. It leaves the row and the picks learn from it. */
     fun seenIt(c: Card, liked: Boolean) {
         val key = c.hideId?.takeIf { it.startsWith("title:") } ?: return
-        val chooser = finishBy != null
         detail = null
-        finishBy = null
-        fun say() {
+        replacing(c) {
             rate(key, c.title, c.pkg.orEmpty(), liked)
             toast = if (liked) "Noted: you liked ${c.title}" else "Noted: ${c.title} wasn't for you"
         }
-        if (!chooser) {
-            replacing(c, ::say)
-            relearn()
-            return
-        }
-        // The chooser can reach a title beyond Home's first eight. Find the next
-        // Home tile before removing the rated title, including those deeper matches.
-        rowLimit = MAX_CHOICES
-        val next = after(c)
-        say()
-        val row = tonight()
-        val at = row.indexOfFirst { it.key == next }
-        val shown = if (browsing) browseCount else row.atHome().size
-        // Keep the normal row size unless the next tile needs more room.
-        if (at < MAX_CARDS) rowLimit = MAX_CARDS
-        if (at >= shown) browseCount = maxOf(MAX_CARDS, at + 1)
-        moved = true
-        if (at >= 0) reveal = Reveal(row[at].key) else focus(next)
         relearn()
     }
 
@@ -830,8 +806,6 @@ class HomeState {
     var focusAt: String? = null
     /** The dock and the Tonight row as they're shown, so the key handler needn't work them out on every press. */
     var rows: List<List<Card>> = emptyList()
-    /** Only the cards in [rows] are drawn, focusable or counted as seen. */
-    private var rowLimit by mutableIntStateOf(MAX_CARDS)
     var browseCount by mutableIntStateOf(0)
         private set
     val browsing get() = browseCount > 0
@@ -867,7 +841,6 @@ class HomeState {
         if (current in gone) pick?.let { focusNow(it) }
         if (shelfAt in gone) shelfAt = pick
         browseCount = 0
-        rowLimit = MAX_CARDS
     }
 
     /** Where you last were in the Tonight row and in the dock, for coming back to it. */
@@ -903,11 +876,9 @@ class HomeState {
         closePhones()
         endUndo()
         playDown = null
-        finishBy = null
         stopFollowing()
         reveal = null
         browseCount = 0
-        rowLimit = MAX_CARDS
         // The dock and row scroll back to the start. Up and Down must start fresh there too.
         dockAt = null
         shelfAt = null
@@ -949,10 +920,7 @@ class HomeState {
         // Back from YouTube goes to the same trailer button. Only a successful watch closes the page.
         if (!trailer) {
             // Play from the dock leaves the dock selected, even though it opens a title.
-            returning = c.takeIf { (it.key == current || finishBy != null) && (it.continuing || it.kind == Kind.TITLE) }
-            // Finish by can play a different visible title without ever moving Home's focus.
-            if (finishBy != null) focusNow(c.key)
-            finishBy = null
+            returning = c.takeIf { it.key == current && (it.continuing || it.kind == Kind.TITLE) }
             detail = null
             if (c.continuing) Passed.opened(c.progressId) else if (c.kind == Kind.TITLE) Passed.opened(c.hideId)
         }
@@ -960,7 +928,7 @@ class HomeState {
     }
 
     /** Nothing is open over the home screen. */
-    val plain get() = brief == null && !idle && !allApps && !panel && !managingPhones && !quickGuide && detail == null && menu == null && moving == null && finishBy == null
+    val plain get() = brief == null && !idle && !allApps && !panel && !managingPhones && !quickGuide && detail == null && menu == null && moving == null
 
     /** The first card: where Home and waking put you. */
     fun first(): String? = (tonight().firstOrNull() ?: dock().firstOrNull())?.key
