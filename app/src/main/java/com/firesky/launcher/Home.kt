@@ -158,6 +158,12 @@ interface Actions {
     fun phone(open: Boolean) {}
     /** Installs the downloaded release, or looks for one. */
     fun update() {}
+    /** Looks again at what Fire TV allows FireSky. */
+    fun checkTv() {}
+    /** Puts the Home button service back, where setup gave FireSky leave to. */
+    fun repairHome() {}
+    /** One of Fire TV's own settings screens, by its Android action. */
+    fun system(action: String) {}
     /** Plays a title's trailer, for [c]'s page. */
     fun trailer(c: Card, link: String) {}
     /** The full-size picture for a title's page. Null leaves the card's own smaller one. */
@@ -402,7 +408,7 @@ private fun pick(s: HomeState, act: Actions, m: TileMenu) {
         MenuAct.HIDE, MenuAct.HIDE_CARD, MenuAct.NOT_INTERESTED -> s.hide(c, s.after(c))
         MenuAct.RESET -> s.resetDock()
         MenuAct.AMAZON -> act.amazonHome()
-        MenuAct.FIRESKY -> { s.settingsIndex = 0; s.settings = true }
+        MenuAct.FIRESKY -> s.openSettings(SettingsPage.MAIN, act)
         MenuAct.ADD_DOCK -> c.pkg?.let(s::addToDock)
         MenuAct.UNDOCK -> { s.hide(c, null); s.toast = "${c.title} is out of the dock" }
         MenuAct.HIDE_APP -> c.pkg?.let(s::hideApp)

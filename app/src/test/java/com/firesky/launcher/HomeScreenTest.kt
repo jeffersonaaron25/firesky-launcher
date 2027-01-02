@@ -1011,7 +1011,8 @@ class HomeScreenTest {
             assertEquals(MenuAct.FIRESKY, s.menu!!.items.first())
             press(Key.DirectionCenter); settle()
             assertTrue(s.settings)
-            // The place first: mountains, then water, and the backdrop is told.
+            // Look is the first line and opens a page. The place first: mountains, then water, and the backdrop is told.
+            press(Key.DirectionCenter)
             press(Key.DirectionRight)
             assertEquals(Places.WATER, Prefs.chosen(Prefs.PLACE))
             assertEquals(listOf(Prefs.PLACE), changed)
@@ -1033,8 +1034,8 @@ class HomeScreenTest {
             assertEquals("", Prefs.chosen(Prefs.PLACE))
             press(Key.DirectionLeft)
             assertTrue(Prefs.appColours)
-            // Then the temperature: Auto, then °C.
-            press(Key.DirectionDown); press(Key.DirectionRight)
+            // Back to the nine lines, and Units is the second. The temperature: Auto, then °C.
+            press(Key.Back); press(Key.DirectionDown); press(Key.DirectionCenter); press(Key.DirectionRight)
             assertEquals("celsius", Prefs.chosen(Prefs.TEMPERATURE))
             assertFalse(Prefs.fahrenheit)
             press(Key.DirectionLeft)
@@ -1042,23 +1043,10 @@ class HomeScreenTest {
             // Two down is the clock.
             press(Key.DirectionDown); press(Key.DirectionDown); press(Key.DirectionRight)
             assertTrue(!Prefs.clock24 && Prefs.chosen(Prefs.CLOCK) == "12")
-            press(Key.Back); settle()
+            repeat(2) { press(Key.Back) }; settle()
             assertFalse(s.settings)
             assertTrue(opened.isEmpty())
         } finally { Prefs.forget() }
-    }
-
-    /** More settings than fit on screen: the list follows the selection down to the last. */
-    @Test fun theLastSettingCanBeReached() {
-        s.settings = true; settle()
-        repeat(settingRows(s, act).size) { press(Key.DirectionDown) }
-        settle()
-        rule.onAllNodesWithText("Version").assertCountEquals(1)
-        rule.onAllNodesWithText("Place").assertCountEquals(0)
-        repeat(settingRows(s, act).size) { press(Key.DirectionUp) }
-        settle()
-        rule.onAllNodesWithText("Place").assertCountEquals(1)
-        s.settings = false
     }
 
     @Test fun untilHomeWorksTheFirstCardSaysHow() {
@@ -1123,7 +1111,7 @@ class HomeScreenTest {
         s.openMenu(s.allCard(spotify))
         press(Key.DirectionDown); press(Key.DirectionCenter); settle()
         assertTrue(s.shownApps.none { it.pkg == "com.spotify.tv.android" })
-        s.showHiddenApps()
+        s.bringBack(s.hiddenItems().single())
         assertTrue(s.shownApps.any { it.pkg == "com.spotify.tv.android" })
         assertTrue(opened.isEmpty())
     }

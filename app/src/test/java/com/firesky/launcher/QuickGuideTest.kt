@@ -104,16 +104,16 @@ class QuickGuideTest {
         expect(invite, 0)
         state.value = start(); settle()
         expect(invite, 0)
+        s.openSettings(SettingsPage.ABOUT, act)
         val index = settingRows(s, act).indexOfFirst { it.label == invite }
         assertTrue(index >= 0)
-        s.settingsIndex = index
-        s.settings = true; settle()
+        s.settingsIndex = index; settle()
         press(Key.DirectionCenter)
         expect("Done")
         press(Key.Back)
         assertTrue(s.settings)
         assertEquals(index, s.settingsIndex)
-        press(Key.Back)
+        repeat(2) { press(Key.Back) }
         expect(invite, 0)
     }
 

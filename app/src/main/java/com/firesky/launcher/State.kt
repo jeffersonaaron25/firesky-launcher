@@ -174,9 +174,36 @@ class HomeState {
             }
             if (updated != saved) keepSaved(updated)
         }
-    /** FireSky's own settings, and the line selected in them. */
+    /** FireSky's own settings, the page of them that's open, and the line selected in it. */
     var settings by mutableStateOf(false)
+    var settingsPage by mutableStateOf(SettingsPage.MAIN)
+        private set
     var settingsIndex by mutableIntStateOf(0)
+    private var mainIndex = 0
+    var credits by mutableStateOf(false)
+    /** What Fire TV allows FireSky, looked at on coming home and when the settings open. */
+    var tv by mutableStateOf(TvCheck())
+
+    fun openSettings(page: SettingsPage, act: Actions) {
+        if (page == SettingsPage.MAIN) mainIndex = 0 else if (settingsPage == SettingsPage.MAIN) mainIndex = settingsIndex
+        settingsPage = page
+        settingsIndex = 0
+        settings = true
+        if (page == SettingsPage.MAIN || page == SettingsPage.CHECK) act.checkTv()
+    }
+
+    /** Back: from a page to the line that opened it, and from there to Home. */
+    fun leaveSettingsPage() {
+        if (settingsPage == SettingsPage.MAIN) return closeSettings()
+        settingsPage = SettingsPage.MAIN
+        settingsIndex = mainIndex
+    }
+
+    fun closeSettings() {
+        settings = false
+        credits = false
+    }
+
     /** Bumped when a setting changes, so whatever shows it is drawn again. */
     var settingsTick by mutableIntStateOf(0)
     /** The phone panel is up, over FireSky's settings or straight over Home. */
@@ -331,7 +358,37 @@ class HomeState {
         toast = "${app(pkg)?.label ?: "It"} hidden. FireSky settings can show it again"
     }
 
-    fun showHiddenApps() { hiddenApps = emptySet(); layout?.apps = hiddenApps }
+    /** Something you've hidden: an app, an input in the dock, or a card in the row. */
+    class HiddenItem(val id: String, val name: String, val what: String, internal val kind: Kind)
+
+    /** Each thing that's hidden, by name, so one can come back without the rest. */
+    fun hiddenItems(): List<HiddenItem> {
+        val apps = hiddenApps.mapNotNull { pkg -> app(pkg)?.let { HiddenItem(pkg, it.label, "App", Kind.APP) } }
+        val ports = hidden.mapNotNull { id -> id.removePrefix("hdmi-").takeIf { it != id }?.toIntOrNull()?.let { port ->
+            HiddenItem(id, hdmi.devices.firstOrNull { it.port == port }?.name ?: "HDMI $port", "Input", Kind.HDMI)
+        } }
+        val cards = hiddenCards.mapNotNull { id ->
+            val kind = id.substringBefore(':')
+            val what = when (kind) {
+                "title" -> "Not interested"; "usual" -> "Usually now"; "new" -> "New episode"; "watch", "kodi" -> "Continue"
+                // A bare position is gone by itself within hours.
+                else -> return@mapNotNull null
+            }
+            val name = (if (kind == "usual") app(id.substringAfter(':'))?.label ?: return@mapNotNull null else hiddenName(id) ?: details[id]?.title)
+            HiddenItem(id, name ?: if (kind == "title") "A film or show" else "An unfinished title", what, Kind.TITLE)
+        }
+        return listOf(ports, apps, cards).flatMap { l -> l.sortedBy { it.name.lowercase() } }
+    }
+
+    fun bringBack(h: HiddenItem) {
+        when (h.kind) {
+            Kind.APP -> { hiddenApps = hiddenApps - h.id; layout?.apps = hiddenApps }
+            Kind.HDMI -> { hidden = hidden - h.id; layout?.hidden = hidden }
+            else -> { setHidden(h.id, "", false); if (h.id.startsWith("title:")) relearn() }
+        }
+        settingsIndex = settingsIndex.coerceIn(0, hiddenItems().size)
+        toast = "${h.name} is back"
+    }
 
     fun app(pkg: String?) = apps.firstOrNull { it.pkg == pkg }
     /** Keep the original PlayStation id and all existing saved positions. Other inputs
@@ -427,7 +484,8 @@ class HomeState {
         settingsTick
         val out = mutableListOf<Card>()
         // Until Home opens FireSky, the first thing here says how.
-        if (!homeReady) out += Card("t-setup", Kind.SETUP, null, "Finish setting up", "Finish setup", "Make the Home button open FireSky", SKY)
+        if (!homeReady) out += if (tv.repair) Card("t-setup", Kind.SETUP, null, "Home button", "Restore Home", "Press OK to make the Home button open FireSky again", SKY)
+            else Card("t-setup", Kind.SETUP, null, "Finish setting up", "Finish setup", "Make the Home button open FireSky", SKY)
         // What it brings shows while the card is selected; a release without notes just says it's ready.
         update?.let {
             out += if (it.notes.isEmpty()) Card("t-update", Kind.UPDATE, null, "Update", "FireSky ${it.version}", "Ready to install · OK to update", SKY)
@@ -727,7 +785,7 @@ class HomeState {
         else {
             hidden = hidden + id
             layout?.hidden = hidden
-            toast = if (c.kind == Kind.HDMI) "${c.title} hidden · Reset the dock to bring it back" else "${c.title} moved to All apps"
+            toast = if (c.kind == Kind.HDMI) "${c.title} hidden. FireSky settings can bring it back" else "${c.title} moved to All apps"
         }
         focus(next)
     }
@@ -738,7 +796,8 @@ class HomeState {
         if (hide) unsave(id)
         hiddenCards = if (hide) hiddenCards + id else hiddenCards - id
         layout?.cards = hiddenCards
-        if (id.startsWith("title:")) layout?.name(id, title.takeIf { hide })
+        // By name, so the settings can offer it back. A bare position has none, and is gone within hours.
+        if (!id.startsWith("resume:")) layout?.name(id, title.takeIf { hide && it.isNotBlank() })
     }
 
     internal fun rate(key: String, title: String, pkg: String, liked: Boolean?) {
@@ -886,7 +945,7 @@ class HomeState {
         idle = false
         panel = false
         // FireSky's own settings and its setup guide too: Home always means the home screen.
-        settings = false
+        closeSettings()
         guide = false
         quickGuide = false
         detail = null

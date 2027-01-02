@@ -91,6 +91,8 @@ class HomeKey : AccessibilityService() {
     private fun watchLog() {
         log = LogTail("home-log", listOf("logcat", "-T", "1", "-v", "brief", "-b", "system", "-s",
             "ActivityManager:I", "ActivityTaskManager:I", "PowerManagerService:I")) { line ->
+            // logcat's own first lines only name the buffer.
+            if (!hears && "(" in line.substringBefore(':')) hears = true
             when {
                 "Waking up from sleep" in line -> {
                     val reason = wakeSource(line)
@@ -220,8 +222,7 @@ class HomeKey : AccessibilityService() {
                 ?.findAccessibilityNodeInfosByViewId("$pkg:id/$id")?.firstOrNull() else null
         }, waiting = {
             // An update keeps the access the service started with until the TV restarts.
-            window.takeIf { overApp() && (serviceInfo?.capabilities ?: 0) and
-                android.accessibilityservice.AccessibilityServiceInfo.CAPABILITY_CAN_RETRIEVE_WINDOW_CONTENT == 0 }
+            window.takeIf { overApp() && !Repair.upToDate(serviceInfo) }
         })
         Phones.start(this, PhoneActions(this, appSearch = search)::handle)
         glance = Glance(this)
@@ -236,6 +237,7 @@ class HomeKey : AccessibilityService() {
         registerReceiver(pretend, IntentFilter("com.firesky.launcher.WAKE"), android.Manifest.permission.DUMP, null)
         watchLog()
         watching = Watching.watch(this)
+        if (!Repair.upToDate(serviceInfo)) Repair.rejoin(this)
         // The list of apps and the star catalogue take a moment to make, so they're made now, in the
         // background, and are ready however the home screen is next opened.
         thread(name = "warm", isDaemon = true, priority = Thread.MIN_PRIORITY) {
@@ -602,6 +604,17 @@ class HomeKey : AccessibilityService() {
 
         fun openAmazonHome(c: Context) =
             visit(c, Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(AMAZON))
+
+        /** The log has said something since the service started. Newer Fire TVs can keep it quiet. */
+        @Volatile var hears = false
+            private set
+
+        /** The service has the access this version asks for, and not an older one's. */
+        val fills get() = Repair.upToDate(runCatching { me?.serviceInfo }.getOrNull())
+
+        /** One of Fire TV's own screens for a single setting. Home comes back from it as usual. */
+        fun openSystem(c: Context, action: String) =
+            runCatching { c.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
 
         /** Fire TV's full settings, a page of Amazon's home screen, reached through its own shortcut. */
         fun openSettings(c: Context) =

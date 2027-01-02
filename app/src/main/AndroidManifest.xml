@@ -6,6 +6,8 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Saying so in Check this TV when it's the internet that's missing. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Turning the screen on when a paired phone asks. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Installing a new release of FireSky itself, after you say yes on screen. -->
@@ -16,6 +18,8 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <!-- Granted once over ADB: the earliest sign of a Home press. Fire OS hides the key itself from apps. -->
     <uses-permission android:name="android.permission.READ_LOGS" tools:ignore="ProtectedPermissions" />
+    <!-- Granted once over ADB: putting FireSky's own Home button service back if Fire TV drops it. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
 
     <application
         android:allowBackup="false"

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -29,6 +30,8 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import java.util.Locale
 
 /** How many settings fit on screen at once. */
@@ -37,9 +40,17 @@ private const val SHOWN = 9
 /** Where the steps for the one-time setup from a computer are, for the QR code on the TV. */
 const val SETUP_PAGE = "https://github.com/jeffersonaaron25/firesky-launcher#install"
 
+/** FireSky's settings: nine lines, some of which open a page of their own. */
+enum class SettingsPage(val title: String) {
+    MAIN("Settings"), LOOK("Look"), UNITS("Units"), STREAMING("Streaming"), HIDDEN("Hidden items"), CHECK("Check this TV"), ABOUT("About"),
+}
+
+/** How something on Check this TV is doing. Limited is as good as this TV allows. */
+enum class Mark(val colour: Color) { GOOD(Color(0xFF5FD39A)), LOOK(Color(0xFFFFB454)), LIMITED(Color(0xFF8FA3C8)) }
+
 /**
  * A line of FireSky's settings. A choice cycles through [options] (stored values, "" for Auto) with
- * left, right or OK; an action runs on OK.
+ * left, right or OK. A line with a [page] opens it, and anything else runs on OK.
  */
 class SettingRow(
     val label: String,
@@ -47,6 +58,8 @@ class SettingRow(
     val hint: String,
     val key: String? = null,
     val options: List<String> = emptyList(),
+    val page: SettingsPage? = null,
+    val mark: Mark? = null,
     val run: (() -> Unit)? = null,
 )
 
@@ -55,61 +68,40 @@ private val REGIONS = listOf("US", "GB", "CA", "AU", "NZ", "IE", "IN", "DE", "FR
 
 private fun countryName(code: String) = Locale("", code).getDisplayCountry(Locale.ENGLISH).ifEmpty { code }
 
+private fun auto(v: String) = "Auto · $v"
+
+private fun placeName() = when (Prefs.chosen(Prefs.PLACE)) {
+    Places.WATER -> "Water"; Places.CITY -> "City"; Places.PLAINS -> "Plains"; Places.ISLANDS -> "Islands"
+    Places.DESERT -> "Desert"; Places.FOREST -> "Forest"; Places.SPACE -> "Space"
+    Places.SHUFFLE -> "Shuffle · each app"; Places.DAILY -> "Shuffle · each day"; else -> "Mountains"
+}
+
+/** The lines on the page that's open. */
 fun settingRows(s: HomeState, act: Actions): List<SettingRow> {
     s.settingsTick
-    fun auto(v: String) = "Auto · $v"
-    val region = Prefs.chosen(Prefs.REGION).uppercase(Locale.ROOT)
-    val ps5 = Prefs.chosen(Prefs.PS5).toIntOrNull() ?: 0
-    val version = when {
-        !BuildConfig.RELEASE -> "Your own build"
-        s.update != null -> "${s.update!!.version} is ready · OK to install"
-        else -> "${BuildConfig.VERSION_NAME} · up to date"
+    return when (s.settingsPage) {
+        SettingsPage.MAIN -> mainRows(s)
+        SettingsPage.LOOK -> lookRows()
+        SettingsPage.UNITS -> unitRows()
+        SettingsPage.STREAMING -> streamingRows(act)
+        SettingsPage.HIDDEN -> hiddenRows(s)
+        SettingsPage.CHECK -> checkRows(s, act)
+        SettingsPage.ABOUT -> aboutRows(s, act)
     }
+}
+
+private fun mainRows(s: HomeState): List<SettingRow> {
+    val hidden = s.hiddenItems().size
+    val check = s.tv
     return listOf(
+        SettingRow("Look", placeName(), "The land under the sky, how much it moves, and whether apps and posters colour it.", page = SettingsPage.LOOK),
         SettingRow(
-            "Place",
-            when (Prefs.chosen(Prefs.PLACE)) {
-                Places.WATER -> "Water"; Places.CITY -> "City"; Places.PLAINS -> "Plains"; Places.ISLANDS -> "Islands"
-                Places.DESERT -> "Desert"; Places.FOREST -> "Forest"; Places.SPACE -> "Space"
-                Places.SHUFFLE -> "Shuffle · each app"; Places.DAILY -> "Shuffle · each day"; else -> "Mountains"
-            },
-            "The land under the sky. Shuffle each app gives every app a landscape of its own, a new one each morning; shuffle each day gives them all the same one. Shuffling keeps to the landscapes: space only when you choose it.",
-            Prefs.PLACE, listOf("", Places.WATER, Places.CITY, Places.PLAINS, Places.ISLANDS, Places.DESERT, Places.FOREST, Places.SPACE, Places.SHUFFLE, Places.DAILY),
+            "Units", listOf(if (Prefs.fahrenheit) "°F" else "°C", Prefs.windUnit, if (Prefs.clock24) "24-hour" else "12-hour").joinToString(" · "),
+            "Temperature, wind and the clock. They follow your TV unless you choose.", page = SettingsPage.UNITS,
         ),
         SettingRow(
-            "Motion", if (Prefs.motion) "Gentle" else "Off",
-            "Gentle lifts the selected tile and brings the sky to life between presses. Off keeps the focus ring and stills the Home backdrop while you browse.",
-            Prefs.MOTION, listOf("", "off"),
-        ),
-        SettingRow(
-            "App colours", if (Prefs.appColours) "On" else "Off",
-            "Let the landscape take a little colour from the app or poster you stop on. Turn this off to keep the natural colours of the sky.",
-            Prefs.APP_COLOURS, listOf("", "off"),
-        ),
-        SettingRow(
-            "Temperature",
-            when (Prefs.chosen(Prefs.TEMPERATURE)) { "celsius", "c" -> "°C"; "fahrenheit", "f" -> "°F"; else -> auto(if (Prefs.autoFahrenheit) "°F" else "°C") },
-            "Auto follows your TV's country.", Prefs.TEMPERATURE, listOf("", "celsius", "fahrenheit"),
-        ),
-        SettingRow(
-            "Wind",
-            when (Prefs.chosen(Prefs.WIND)) { "mph" -> "mph"; "kmh", "km/h" -> "km/h"; else -> auto(if (Prefs.autoMph) "mph" else "km/h") },
-            "Auto follows your TV's country.", Prefs.WIND, listOf("", "mph", "kmh"),
-        ),
-        SettingRow(
-            "Clock",
-            when (Prefs.chosen(Prefs.CLOCK)) { "12" -> "12-hour"; "24" -> "24-hour"; else -> auto(if (Prefs.system24) "24-hour" else "12-hour") },
-            "Auto follows your TV's own setting.", Prefs.CLOCK, listOf("", "12", "24"),
-        ),
-        SettingRow(
-            "Streaming country",
-            if (region.isEmpty()) auto(countryName(Prefs.region)) else countryName(region),
-            "Where your subscriptions are. New and Trending come from its catalogue.", Prefs.REGION, listOf("") + REGIONS,
-        ),
-        SettingRow(
-            "PlayStation tile",
-            if (Prefs.ps5Off) "Off" else if (ps5 > 0) "Always · HDMI $ps5" else "When it's plugged in",
-            "Show a PlayStation tile only when the TV sees one, keep it in the dock, or turn it off.", Prefs.PS5, listOf("0", "1", "2", "3", "4", "off"),
+            "Streaming", countryName(Prefs.region) + if (Tmdb.on) "" else " · no suggestions yet",
+            "The country your subscriptions are in, and the free key that brings suggestions and search.", page = SettingsPage.STREAMING,
         ),
         SettingRow(
             "While you watch",
@@ -127,21 +119,98 @@ fun settingRows(s: HomeState, act: Actions): List<SettingRow> {
             "Scan a code to search, open apps and manage picks on this TV. Only pair phones you trust.", run = s::openPhones,
         ),
         SettingRow(
-            "New and Trending", if (Tmdb.on) "On" else "Off",
-            "What's new on your apps, from TMDB. Add a free key from your phone.", run = { act.phone(true) },
+            "Hidden items", when (hidden) { 0 -> "None"; 1 -> "1 item"; else -> "$hidden items" },
+            "Apps, inputs and titles you've hidden. Bring back just the one you want.", page = SettingsPage.HIDDEN,
         ),
         SettingRow(
-            "Home button", if (s.homeReady) "Opens FireSky" else "Needs a one-time step",
-            if (s.homeReady) "Home and waking the TV come here." else "One command from a computer lets Home open FireSky.", run = { s.guide = true },
+            "Check this TV",
+            when (val n = check.toFix) { 0 -> if (check.limited) "Working, with a limit" else "Everything works"; 1 -> "1 thing to look at"; else -> "$n things to look at" },
+            "What FireSky needs from Fire TV, and how to put right anything that has stopped.", page = SettingsPage.CHECK,
+            mark = if (check.toFix > 0) Mark.LOOK else if (check.limited) Mark.LIMITED else Mark.GOOD,
         ),
-        SettingRow(
-            "Hidden apps", if (s.hiddenApps.isEmpty()) "None" else "${s.hiddenApps.size} · OK to show them again",
-            "Hide an app by holding OK on it in All apps.", run = { if (s.hiddenApps.isNotEmpty()) { s.showHiddenApps(); s.toast = "Hidden apps are back in All apps" } },
-        ),
-        SettingRow(LEARN_FIRESKY, "Remote guide", "See what the buttons do on Home and while you watch.", run = { s.quickGuide = true }),
-        SettingRow("Version", version, "FireSky looks for updates by itself.", run = { act.update() }),
+        SettingRow("About", versionText(s), "Updates, the remote guide and credits.", page = SettingsPage.ABOUT),
     )
 }
+
+private fun lookRows() = listOf(
+        SettingRow(
+            "Place",
+            placeName(),
+            "The land under the sky. Shuffle each app gives every app a landscape of its own, a new one each morning; shuffle each day gives them all the same one. Shuffling keeps to the landscapes: space only when you choose it.",
+            Prefs.PLACE, listOf("", Places.WATER, Places.CITY, Places.PLAINS, Places.ISLANDS, Places.DESERT, Places.FOREST, Places.SPACE, Places.SHUFFLE, Places.DAILY),
+        ),
+        SettingRow(
+            "Motion", if (Prefs.motion) "Gentle" else "Off",
+            "Gentle lifts the selected tile and brings the sky to life between presses. Off keeps the focus ring and stills the Home backdrop while you browse.",
+            Prefs.MOTION, listOf("", "off"),
+        ),
+        SettingRow(
+            "App colours", if (Prefs.appColours) "On" else "Off",
+            "Let the landscape take a little colour from the app or poster you stop on. Turn this off to keep the natural colours of the sky.",
+            Prefs.APP_COLOURS, listOf("", "off"),
+        ),
+)
+
+private fun unitRows() = listOf(
+        SettingRow(
+            "Temperature",
+            when (Prefs.chosen(Prefs.TEMPERATURE)) { "celsius", "c" -> "°C"; "fahrenheit", "f" -> "°F"; else -> auto(if (Prefs.autoFahrenheit) "°F" else "°C") },
+            "Auto follows your TV's country.", Prefs.TEMPERATURE, listOf("", "celsius", "fahrenheit"),
+        ),
+        SettingRow(
+            "Wind",
+            when (Prefs.chosen(Prefs.WIND)) { "mph" -> "mph"; "kmh", "km/h" -> "km/h"; else -> auto(if (Prefs.autoMph) "mph" else "km/h") },
+            "Auto follows your TV's country.", Prefs.WIND, listOf("", "mph", "kmh"),
+        ),
+        SettingRow(
+            "Clock",
+            when (Prefs.chosen(Prefs.CLOCK)) { "12" -> "12-hour"; "24" -> "24-hour"; else -> auto(if (Prefs.system24) "24-hour" else "12-hour") },
+            "Auto follows your TV's own setting.", Prefs.CLOCK, listOf("", "12", "24"),
+        ),
+)
+
+private fun streamingRows(act: Actions): List<SettingRow> {
+    val region = Prefs.chosen(Prefs.REGION).uppercase(Locale.ROOT)
+    return listOf(
+        SettingRow(
+            "Streaming country",
+            if (region.isEmpty()) auto(countryName(Prefs.region)) else countryName(region),
+            "Where your subscriptions are. New and Trending come from its catalogue.", Prefs.REGION, listOf("") + REGIONS,
+        ),
+        SettingRow(
+            "Suggestions and search", if (Tmdb.on) "On" else "Off",
+            "New titles on your apps, picks for you and search from your phone, all from TMDB. Add a free key from your phone.", run = { act.phone(true) },
+        ),
+    )
+}
+
+private fun hiddenRows(s: HomeState): List<SettingRow> {
+    val ps5 = Prefs.chosen(Prefs.PS5).toIntOrNull() ?: 0
+    return listOf(
+        SettingRow(
+            "PlayStation tile",
+            if (Prefs.ps5Off) "Off" else if (ps5 > 0) "Always · HDMI $ps5" else "When it's plugged in",
+            "Show a PlayStation tile only when the TV sees one, keep it in the dock, or turn it off.", Prefs.PS5, listOf("0", "1", "2", "3", "4", "off"),
+        ),
+    ) + s.hiddenItems().map { h ->
+        SettingRow(h.name, h.what, "Press OK to bring it back.", run = { s.bringBack(h) })
+    }
+}
+
+private fun versionText(s: HomeState) = when {
+    !BuildConfig.RELEASE -> "Your own build"
+    s.update != null -> "${s.update!!.version} is ready to install"
+    else -> BuildConfig.VERSION_NAME
+}
+
+private fun aboutRows(s: HomeState, act: Actions) = listOf(
+    SettingRow(
+        "Version", if (s.update != null || !BuildConfig.RELEASE) versionText(s) else "${BuildConfig.VERSION_NAME} · up to date",
+        "FireSky looks for updates by itself. Press OK to look now, or to install one that's ready.", run = { act.update() },
+    ),
+    SettingRow(LEARN_FIRESKY, "Remote guide", "See what the buttons do on Home and while you watch.", run = { s.quickGuide = true }),
+    SettingRow("Credits", "TMDB, JustWatch and others", "Where the titles, pictures, weather and sky come from.", run = { s.credits = true }),
+)
 
 /** Keys while the settings are open: up and down pick a line, left, right and OK change it, Back closes. */
 fun settingsKey(s: HomeState, act: Actions, e: KeyEvent): Boolean {
@@ -158,6 +227,10 @@ fun settingsKey(s: HomeState, act: Actions, e: KeyEvent): Boolean {
                 if (phone != null) hub.remove(phone.id) else hub.show()
             }
         }
+        return true
+    }
+    if (s.credits) {
+        if (e.type == KeyEventType.KeyUp && (e.key == Key.Back || e.key == Key.Menu || isOk(e))) { s.credits = false; Sfx.back() }
         return true
     }
     val rows = settingRows(s, act)
@@ -178,8 +251,14 @@ fun settingsKey(s: HomeState, act: Actions, e: KeyEvent): Boolean {
             if (i in rows.indices) { s.settingsIndex = i; Sfx.move(i + 2) } else Sfx.edge()
         }
         Key.DirectionLeft, Key.DirectionRight -> if (down) { if (row.key != null) turn(if (e.key == Key.DirectionLeft) -1 else 1) else Sfx.edge() }
-        Key.Back, Key.Menu -> if (up) { s.settings = false; Sfx.back() }
-        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> if (up) { if (row.key != null) turn(1) else { Sfx.select(); row.run?.invoke() } }
+        Key.Back -> if (up) { s.leaveSettingsPage(); Sfx.back() }
+        Key.Menu -> if (up) { s.closeSettings(); Sfx.back() }
+        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> if (up) when {
+            row.key != null -> turn(1)
+            row.page != null -> { Sfx.select(); s.openSettings(row.page, act) }
+            row.run != null -> { Sfx.select(); row.run.invoke() }
+            else -> Sfx.edge()
+        }
         else -> return false
     }
     return true
@@ -195,7 +274,7 @@ fun SettingsScreen(s: HomeState, act: Actions) {
             Row(Modifier.fillMaxSize().padding(start = z.d(72), end = z.d(72), top = z.d(56)), horizontalArrangement = Arrangement.spacedBy(z.d(56))) {
                 Column(Modifier.width(z.d(330))) {
                     T("FIRESKY", 16f, 600, .6f, spacing = .14f)
-                    T("Settings", 46f, 600)
+                    T(s.settingsPage.title, 46f, 600, modifier = Modifier.semantics { heading() })
                     Spacer(Modifier.height(z.d(26)))
                     // Wrapped by hand: T keeps to one line.
                     hintLines(rows[at].hint).forEach { T(it, 20f, 400, .72f) }
@@ -218,8 +297,14 @@ fun SettingsScreen(s: HomeState, act: Actions) {
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             val ink = if (on) Color(0xFF111111) else Color.White
-                            T(r.label, 22f, 500, color = ink)
-                            T(if (on && r.key != null) "‹  ${r.value}  ›" else r.value, 21f, 400, if (on) 1f else .7f, color = ink)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(z.d(14))) {
+                                r.mark?.let { Box(Modifier.size(z.d(12)).background(it.colour, CircleShape)) }
+                                T(r.label, 22f, 500, color = ink)
+                            }
+                            T(
+                                when { on && r.key != null -> "‹  ${r.value}  ›"; r.page != null -> "${r.value}  ›"; else -> r.value },
+                                21f, 400, if (on) 1f else .7f, color = ink,
+                            )
                         }
                     }
                     Box(Modifier.fillMaxWidth().height(z.d(14)), contentAlignment = Alignment.Center) { if (to < rows.size) T("▾", 14f, 400, .5f) }
@@ -228,8 +313,9 @@ fun SettingsScreen(s: HomeState, act: Actions) {
         }
     }
     if (s.managingPhones) PhonePanel()
+    Credits(s.credits)
     QrPage(
-        s.phoneUrl != null, "New and Trending",
+        s.phoneUrl != null, "Suggestions and search",
         if (s.phoneUrl.isNullOrEmpty()) listOf("FireSky couldn't open the page.", "Is the TV connected to your home network?")
         else listOf("Scan this with your phone's camera.", "The page explains how to get a free TMDB key,", "and saves it to the TV."),
         s.phoneUrl?.takeIf { it.isNotEmpty() },

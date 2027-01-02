@@ -260,7 +260,8 @@ class MainActivity : ComponentActivity(), Actions {
         HomeKey.front = true
         HomeKey.visiting = false
         HomeKey.mark("resumed")
-        s.homeReady = android.provider.Settings.Secure.getString(contentResolver, "enabled_accessibility_services")?.contains("$packageName/") == true
+        Repair.finish(this)
+        checkTv()
         lifecycleScope.launch {
             val r = withContext(Dispatchers.IO) { Updater.check(this@MainActivity) }
             if (r != null) s.update = r
@@ -784,7 +785,7 @@ class MainActivity : ComponentActivity(), Actions {
             Kind.ALL -> s.allApps = true
             Kind.WEATHER -> s.panel = true
             Kind.PHONE -> s.openPhones()
-            Kind.SETUP -> s.guide = true
+            Kind.SETUP -> if (s.tv.repair) repairHome() else s.guide = true
             Kind.UPDATE -> update()
         }
     }
@@ -837,6 +838,21 @@ class MainActivity : ComponentActivity(), Actions {
             s.update = r
             s.toast = if (r != null) "FireSky ${r.version} is ready" else "FireSky is up to date"
         }
+    }
+
+    override fun checkTv() {
+        s.tv = TvCheck.of(this)
+        s.homeReady = s.tv.home
+    }
+
+    override fun repairHome() {
+        val done = Repair.home(this)
+        checkTv()
+        s.toast = if (done) "The Home button opens FireSky again" else "Fire TV didn't allow that. The setup from a computer can do it"
+    }
+
+    override fun system(action: String) {
+        if (!HomeKey.openSystem(this, action)) s.toast = "Couldn't open that screen"
     }
 
     override fun amazonHome() {

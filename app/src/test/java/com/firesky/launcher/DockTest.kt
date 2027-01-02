@@ -29,7 +29,10 @@ class DockTest {
         Prefs.forget()
     }
 
-    private fun ps5Row() = settingRows(s, act).first { it.key == Prefs.PS5 }
+    private fun ps5Row(): SettingRow {
+        s.openSettings(SettingsPage.HIDDEN, act)
+        return settingRows(s, act).first { it.key == Prefs.PS5 }.also { s.closeSettings() }
+    }
 
     /** AirPlay and screen mirroring work without opening Fire TV's AirPlay app, which FireSky isn't allowed to open anyway. */
     @Test fun theAirPlayReceiverIsNeverATile() {
