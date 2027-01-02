@@ -23,7 +23,14 @@ object Facts {
     /** Something a title shares with others: a person in a role, a keyword or a genre. */
     class Tag(val role: String, val name: String, val tmdbId: Int = 0) {
         /** What's compared between titles: a person is the same person whatever they did. */
-        val id get() = when (role) { "kw" -> "k:${name.lowercase(Locale.ROOT)}"; "genre" -> "g:$name"; else -> "p:$name" }
+        val id get() = when (role) {
+            "language" -> "l:$name"
+            "country" -> "c:$name"
+            "kw" -> "k:${name.lowercase(Locale.ROOT)}"
+            "genre" -> "g:$name"
+            else -> "p:$name"
+        }
+        val label get() = if (role == "language") Locale.forLanguageTag(name).getDisplayLanguage(Locale.ENGLISH) else name
     }
 
     class Info(
@@ -54,9 +61,15 @@ object Facts {
 
     private fun matchFile(ctx: Context) = File(ctx.filesDir, "matches.json")
 
-    internal fun norm(s: String): String = Normalizer.normalize(s, Normalizer.Form.NFD)
-        .replace(Regex("\\p{M}+"), "").lowercase(Locale.ROOT)
-        .replace("&", "and").replace(Regex("[^a-z0-9]+"), " ").trim()
+    // Keep vowel signs and other meaningful marks in non-Latin scripts. Fold
+    // Latin accents as before so existing matches and watch records still join.
+    private val accent = Regex("(\\p{IsLatin})\\p{M}+")
+    private val separator = Regex("[^\\p{L}\\p{M}\\p{N}]+")
+    internal fun norm(s: String): String {
+        val letters = Normalizer.normalize(s, Normalizer.Form.NFD).replace(accent, "$1")
+        return Normalizer.normalize(letters, Normalizer.Form.NFC).lowercase(Locale.ROOT)
+            .replace("&", "and").replace(separator, " ").trim()
+    }
 
     /** TMDB's search; a test puts its own answers here. */
     internal var search: (path: String, query: String) -> JSONObject = { path, q -> Tmdb.api(path, "query" to q) }
@@ -162,6 +175,14 @@ object Facts {
 
     internal fun parse(key: String, j: JSONObject, movie: Boolean, region: String): Info {
         val tags = ArrayList<Tag>()
+        j.optString("original_language").takeIf { it.matches(Regex("[a-z]{2}")) && it != "xx" }
+            ?.let { tags += Tag("language", it) }
+        val origins = strings(j.optJSONArray("origin_country")).ifEmpty {
+            j.optJSONArray("production_countries")?.let { countries ->
+                List(countries.length()) { countries.optJSONObject(it)?.optString("iso_3166_1").orEmpty() }
+            }.orEmpty()
+        }
+        origins.distinct().filter { it.matches(Regex("[A-Z]{2}")) }.take(3).forEach { tags += Tag("country", it) }
         val credits = j.optJSONObject("credits")
         credits?.optJSONArray("crew")?.let { crew ->
             var writers = 0
@@ -203,7 +224,7 @@ object Facts {
         )
     }
 
-    private fun toJson(i: Info) = JSONObject()
+    private fun toJson(i: Info) = JSONObject().put("originChecked", true)
         .put("t", i.title).put("y", i.year)
         .put("g", JSONArray().apply { i.tags.forEach { put(JSONArray().put(it.role).put(it.name).put(it.tmdbId)) } })
         .put("r", JSONArray(i.recs)).put("p", JSONArray(i.pkgs)).put("c", i.collection)
@@ -218,8 +239,8 @@ object Facts {
             List(g.length()) { g.getJSONArray(it).let { t -> Tag(t.getString(0), t.getString(1), t.optInt(2)) } },
             strings(o.optJSONArray("r")), strings(o.optJSONArray("p")), o.optInt("c"),
             o.optDouble("v"), o.optInt("n"), o.optDouble("pop"), o.optString("b").ifEmpty { null },
-            // Keep pre-ID facts usable while refreshing them within the daily allowance.
-            if (g.optJSONArray(0)?.length() == 2) 0L else o.optLong("at"),
+            // Keep older facts usable while refreshing them within the daily allowance.
+            if (!o.optBoolean("originChecked") || g.optJSONArray(0)?.length() == 2) 0L else o.optLong("at"),
         )
     }
 
@@ -288,13 +309,14 @@ object Facts {
      * require regional service availability in the same facts check as other candidates. */
     internal fun discover(
         ctx: Context, people: List<Int>, themes: List<Int>, providers: List<Int>,
+        languages: List<String> = emptyList(),
         api: (String, Map<String, String>) -> JSONObject = { path, params -> Tmdb.api(path, *params.toList().toTypedArray()) },
     ): List<String> {
         if (providers.isEmpty()) return emptyList()
         val services = providers.distinct().sorted().joinToString("|")
-        fun query(path: String, filter: String, ids: List<Int>): List<String> {
+        fun query(path: String, filter: String, ids: List<Any>): List<String> {
             if (ids.isEmpty()) return emptyList()
-            val values = ids.distinct().sorted().joinToString("|")
+            val values = ids.map { it.toString() }.distinct().sorted().joinToString("|")
             val key = "discover:$path:$filter:$values:$services:${Prefs.region}"
             return memo(ctx, key, { strings(it.optJSONArray("k")) }) {
                 val credits = filter.isEmpty()
@@ -314,6 +336,7 @@ object Facts {
         }
         val groups = listOf(query("discover/movie", "with_people", people),
             query("discover/movie", "with_keywords", themes), query("discover/tv", "with_keywords", themes)) +
+            languages.distinct().take(2).map { query("discover/movie", "with_original_language", listOf(it)) } +
             people.take(2).map { query("person/$it/tv_credits", "", listOf(it)) }
         return (0..7).flatMap { n -> groups.mapNotNull { it.getOrNull(n) } }.distinct()
     }

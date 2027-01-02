@@ -16,6 +16,52 @@ import java.lang.management.ManagementFactory
 class PickRefreshTest {
     private val ctx = RuntimeEnvironment.getApplication()
 
+    @Test fun nativeTitlesKeepLettersAndVowelSignsAcrossMatchingAndHistory() {
+        val words = listOf("किरण", "தென்றல்", "చిత్రం", "മഴ", "கல்", "கால்", "दिल 2", "दिन 2")
+        assertEquals(words.size, words.map(Facts::norm).filter(String::isNotEmpty).distinct().size)
+        assertEquals(Facts.norm("Amélie"), Facts.norm("amelie"))
+        Prefs.init(ctx)
+        Prefs.set(Prefs.TMDB, "fixture")
+        val search = Facts.search
+        try {
+            Facts.search = { _, _ -> JSONObject("""{"results":[{"id":1,"title":"கல்"},{"id":2,"original_title":"கால்"}]}""") }
+            assertEquals("title:m2", Facts.match(ctx, "கால்", false))
+            assertEquals("title:m1", Facts.match(ctx, "கல்", false))
+        } finally { Facts.search = search; Prefs.forget() }
+    }
+
+    @Test fun repeatedLanguageCanFindAFilmOnLocalAppsButCountryAloneCannot() {
+        Facts.forget(ctx)
+        val doc = JSONObject("""{"title":"Fogmill","original_language":"ml","origin_country":["IN"]}""")
+        fun liked(index: Int) = Picks.Watched(Facts.parse("title:m$index", doc, true, "US"),
+            Taste.Verdict.FINISHED, false, 0)
+        assertTrue(Picks.profile(listOf(liked(1)), 0).isEmpty())
+        val profile = Picks.profile(listOf(liked(1), liked(2)), 0)
+        assertTrue(profile.getValue("l:ml").w > profile.getValue("c:IN").w)
+        fun candidate(id: Int, lang: String) = Picks.Cand("title:m$id", "Cloud $id", "app", "", null,
+            listOf(Facts.Tag("language", lang), Facts.Tag("country","IN")), 7.0, 90)
+        val ranked = Ranking.prepare(profile, listOf(candidate(4, "ta"), candidate(3, "ml")))
+        assertTrue(ranked.first().eligible)
+        assertFalse(ranked.last().eligible)
+        assertNull(ranked.last().reason)
+        val pick = Ranking.row(ranked, null, 1, emptySet(), { true }, 1, emptySet()).single()
+        assertEquals("l:ml", pick.reasonId)
+        assertTrue(pick.why.contains("Malayalam"))
+        var calls = 0
+        repeat(2) {
+            val ids = Facts.discover(ctx, emptyList(), emptyList(), listOf(8), listOf("ml", "te", "ta")) { path, args ->
+                calls++
+                assertEquals("discover/movie", path)
+                assertTrue(args["with_original_language"] in listOf("ml", "te"))
+                assertEquals(Prefs.region, args["watch_region"])
+                assertEquals("8", args["with_watch_providers"])
+                JSONObject("""{"results":[{"id":3}]}""")
+            }
+            assertEquals(listOf("title:m3"), ids)
+        }
+        assertEquals(2, calls)
+    }
+
     @Test fun budgetSurvivesFeedbackAndRestartsAndResetsOnTheNextViewingDay() {
         val first = PickLookups(ctx, 200)
         repeat(40) { assertTrue(first.take()) }
