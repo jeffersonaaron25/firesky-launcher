@@ -63,10 +63,17 @@ object Facts {
 
     // Keep vowel signs and other meaningful marks in non-Latin scripts. Fold
     // Latin accents as before so existing matches and watch records still join.
-    private val accent = Regex("(\\p{IsLatin})\\p{M}+")
     private val separator = Regex("[^\\p{L}\\p{M}\\p{N}]+")
     internal fun norm(s: String): String {
-        val letters = Normalizer.normalize(s, Normalizer.Form.NFD).replace(accent, "$1")
+        // Android's regular expressions can't name a script the way a computer's can, so this asks each letter.
+        var latin = false
+        val letters = Normalizer.normalize(s, Normalizer.Form.NFD).filter { c ->
+            val mark = Character.getType(c).toByte().let {
+                it == Character.NON_SPACING_MARK || it == Character.COMBINING_SPACING_MARK || it == Character.ENCLOSING_MARK
+            }
+            if (!mark) latin = Character.UnicodeScript.of(c.code) == Character.UnicodeScript.LATIN
+            !(mark && latin)
+        }
         return Normalizer.normalize(letters, Normalizer.Form.NFC).lowercase(Locale.ROOT)
             .replace("&", "and").replace(separator, " ").trim()
     }

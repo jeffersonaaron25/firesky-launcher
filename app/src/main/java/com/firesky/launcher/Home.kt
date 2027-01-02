@@ -1440,12 +1440,15 @@ private fun TileContent(c: Card, app: AppEntry?, h: Float, thumb: ImageBitmap? =
         }
         return
     }
-    if (thumb != null) {
+    // A player's own picture may not carry a title, and it may send none. One app can have several of these.
+    val session = c.key.startsWith("t-w-session-")
+    if (thumb != null || session) {
         Box(Modifier.fillMaxSize()) {
-            Image(thumb, c.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            if (thumb != null) Image(thumb, c.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(lerp(c.hue, Color(0xFF263659), .55f), Color(0xFF101322)))))
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(.38f to Color.Transparent, 1f to Color.Black.copy(alpha = .72f))))
             // The app's own art for what you're watching already carries its title.
-            if (c.kind != Kind.RESUME) T(
+            if (c.kind != Kind.RESUME || session) T(
                 c.title, 19f, 600,
                 modifier = Modifier.align(Alignment.BottomStart).padding(start = z.d(14), end = z.d(12), bottom = z.d(if (c.progress != null) 24 else 11)),
             )

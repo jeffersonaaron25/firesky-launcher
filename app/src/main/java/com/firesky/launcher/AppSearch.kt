@@ -19,6 +19,10 @@ import org.json.JSONObject
 internal class AppSearch(
     private val ctx: Context,
     private val focus: () -> AccessibilityNodeInfo? = { null },
+    /** A field in the app in front, by its package and id. */
+    private val named: (String, String) -> AccessibilityNodeInfo? = { _, _ -> null },
+    /** The app in front, if reading its fields has to wait for the TV to restart. */
+    private val waiting: () -> String? = { null },
     private val focusGeneration: () -> Long = { 0L },
     private val canSearch: (String) -> Boolean = { pkg ->
         val activity = ctx.packageManager.resolveActivity(intent(pkg), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo
@@ -37,7 +41,7 @@ internal class AppSearch(
     private val targets = LruCache<String, Target>(96)
     private data class Offer(val generation: Long, val until: Long)
     private val offers = LruCache<String, Offer>(16)
-    private var fieldGeneration = -1L
+    private var last: Field? = null
     private var prompt = ""
 
     /** The usual visible-phone check avoids reading nodes, loading Home or resolving activities.
@@ -51,42 +55,53 @@ internal class AppSearch(
         fun intent(pkg: String) = Intent(Intent.ACTION_SEARCH).setPackage(pkg)
         val searchIds = setOf("search", "search_view", "search_field", "search_text", "search_edit_text",
             "search_src_text", "search_input", "search_box", "search_bar", "search_query", "lb_search_text_editor")
-        val sensitive = Regex("password|passcode|secret|payment|credit|debit|card|cvc|cvv|pin|code|login|sign.?in|email|address|account|phone|otp", RegexOption.IGNORE_CASE)
+        /** Apps with letters of their own beside a real search box. The remote moves over the letters and
+         * never selects the box, so it's found by its id. */
+        val boxes = mapOf("com.suntv.sunnxt" to "search_text")
+        /** Short words count only on their own: "Start typing" isn't a PIN. */
+        val sensitive = Regex("password|passcode|pincode|secret|payment|credit|debit|login|sign.?in|email|address|account|phone|" +
+            "(?<![a-z])(card|cvc|cvv|pin|code|otp)(?![a-z])", RegexOption.IGNORE_CASE)
     }
 
-    // Never traverse a window or read the value of the field. No node is retained between taps.
-    @Suppress("DEPRECATION")
+    // Never read the value of a field. No node is retained between taps.
     private fun inspect(visible: Map<String, AppEntry>, use: (String, Field, AccessibilityNodeInfo) -> Boolean): Boolean =
-        runCatching {
-            val node = focus() ?: return false
-            try {
-                val pkg = node.packageName?.toString() ?: return false
-                if (pkg !in visible || (pkg != YOUTUBE && pkg !in Taste.VIDEO)) return false
-                if (!node.isVisibleToUser || !node.isFocused || !node.isEditable || !node.isEnabled || node.isPassword) return false
-                val input = node.inputType
-                if (input and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return false
-                val variation = input and InputType.TYPE_MASK_VARIATION
-                if (variation != InputType.TYPE_TEXT_VARIATION_NORMAL && variation != InputType.TYPE_TEXT_VARIATION_FILTER) return false
-                if (node.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }) return false
-                val id = node.viewIdResourceName.orEmpty().substringAfterLast('/').lowercase()
-                val hint = node.hintText?.toString()?.trim().orEmpty()
-                if (sensitive.containsMatchIn(id) || sensitive.containsMatchIn(hint)) return false
-                if (id !in searchIds && !hint.equals("Search", true) && !hint.equals("Search " + visible.getValue(pkg).label, true)) return false
-                use(pkg, Field(node.windowId, node.hashCode(), id, focusGeneration()), node)
-            } finally { node.recycle() }
-        }.getOrDefault(false)
+        inspect(focus, visible, false, use) ||
+            boxes.any { (pkg, id) -> pkg in visible && inspect({ named(pkg, id) }, visible, true, use) }
+
+    @Suppress("DEPRECATION")
+    private fun inspect(
+        find: () -> AccessibilityNodeInfo?, visible: Map<String, AppEntry>, box: Boolean,
+        use: (String, Field, AccessibilityNodeInfo) -> Boolean,
+    ): Boolean = runCatching {
+        val node = find() ?: return false
+        try {
+            val pkg = node.packageName?.toString() ?: return false
+            if (pkg !in visible || (pkg != YOUTUBE && pkg !in Taste.VIDEO && pkg !in boxes)) return false
+            // Fire TV's own keyboard covers the screen, so the field it's filling counts as out of sight.
+            if (if (box) !node.isVisibleToUser else !node.isFocused) return false
+            if (!node.isEditable || !node.isEnabled || node.isPassword) return false
+            val input = node.inputType
+            if (input and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return false
+            val variation = input and InputType.TYPE_MASK_VARIATION
+            if (variation != InputType.TYPE_TEXT_VARIATION_NORMAL && variation != InputType.TYPE_TEXT_VARIATION_FILTER) return false
+            if (node.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }) return false
+            val id = node.viewIdResourceName.orEmpty().substringAfterLast('/').lowercase()
+            val hint = node.hintText?.toString()?.trim().orEmpty()
+            if (sensitive.containsMatchIn(id) || sensitive.containsMatchIn(hint)) return false
+            if (id !in searchIds && !hint.equals("Search", true) && !hint.equals("Search " + visible.getValue(pkg).label, true)) return false
+            // Moving over an app's letters doesn't change which box they fill.
+            use(pkg, Field(node.windowId, node.hashCode(), id, if (box) 0 else focusGeneration()), node)
+        } finally { node.recycle() }
+    }.getOrDefault(false)
 
     suspend fun list(visible: Map<String, AppEntry>, allowed: () -> Boolean): JSONObject {
         val direct = withContext(Dispatchers.IO) {
-            visible.keys.filter { it == YOUTUBE || (it in Taste.VIDEO && runCatching { canSearch(it) }.getOrDefault(false)) }
+            // Kodi says it takes a search from another app, and then closes on getting one (21.3).
+            visible.keys.filter { it == YOUTUBE || (it in Taste.VIDEO && it != Kodi.PKG && runCatching { canSearch(it) }.getOrDefault(false)) }
         }
         val items = JSONArray()
         if (!allowed()) return JSONObject().put("error", "Phone removed")
         val generation = focusGeneration()
-        if (generation != fieldGeneration) {
-            fieldGeneration = generation
-            prompt = PhoneWire.random(12)
-        }
         val revision = PhoneWire.random(12)
         val images = mutableListOf<Pair<JSONObject, AppEntry>>()
         fun add(pkg: String, field: Field?) {
@@ -94,7 +109,11 @@ internal class AppSearch(
             targets.put(ref, Target(pkg, field, clock() + 90_000))
             val app = visible.getValue(pkg)
             val item = JSONObject().put("ref", ref).put("title", app.label).put("field", field != null)
-            if (field != null) item.put("prompt", prompt)
+            if (field != null) {
+                if (field != last) prompt = PhoneWire.random(12)
+                last = field
+                item.put("prompt", prompt)
+            }
             images += item to app
             items.put(item)
         }
@@ -105,6 +124,7 @@ internal class AppSearch(
         }
         offers.put(revision, Offer(generation, clock() + 60_000))
         return JSONObject().put("items", items).put("revision", revision)
+            .put("restart", waiting()?.takeIf { it in boxes }?.let { visible[it]?.label })
     }
 
     suspend fun send(ref: String, query: String, visible: Map<String, AppEntry>, allowed: () -> Boolean): JSONObject {

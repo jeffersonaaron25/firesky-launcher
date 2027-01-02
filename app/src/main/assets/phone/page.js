@@ -471,7 +471,7 @@ for (const tab of document.querySelectorAll('#lists button')) {
 // an unfinished query to another app when the TV changes underneath it.
 const appText = $('appText');
 let focused, dismissed, revision = '', checking = false, sending = false;
-let direct = [];
+let direct = [], restart = '';
 function iconFor(item) {
   if (item.icon) return picture(item.icon);
   const fallback = text('span', item.title.slice(0, 2).toUpperCase());
@@ -496,6 +496,10 @@ function showTargets() {
     $('appMark').replaceChildren(iconFor(focused));
   }
   $('appTargets').hidden = !search || !query.value.trim() || !direct.length || !!problem;
+  // An update can't read the TV's fields until Fire TV has started again.
+  const waiting = restart ? 'To type in ' + restart + ' from here, restart your TV once.' : '';
+  if ($('restart').textContent !== waiting) $('restart').textContent = waiting;
+  $('restart').hidden = !search || !restart || compose || !!query.value || !!problem;
 }
 
 function displayTargets(items) {
@@ -522,6 +526,7 @@ async function checkTV() {
     const data = await rpc({op:'searchTargets', value:revision});
     if (!document.hidden && key === credential && !problem && !sending && data.items) {
       revision = data.revision || '';
+      restart = data.restart || '';
       displayTargets(data.items);
     }
   } catch (error) {

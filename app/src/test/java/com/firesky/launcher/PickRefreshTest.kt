@@ -20,6 +20,8 @@ class PickRefreshTest {
         val words = listOf("किरण", "தென்றல்", "చిత్రం", "മഴ", "கல்", "கால்", "दिल 2", "दिन 2")
         assertEquals(words.size, words.map(Facts::norm).filter(String::isNotEmpty).distinct().size)
         assertEquals(Facts.norm("Amélie"), Facts.norm("amelie"))
+        assertEquals("pokemon 2 the movie", Facts.norm("  Pokémon 2: The Movie! "))
+        assertEquals("law and order", Facts.norm("Law & Order"))
         Prefs.init(ctx)
         Prefs.set(Prefs.TMDB, "fixture")
         val search = Facts.search
@@ -60,6 +62,23 @@ class PickRefreshTest {
             assertEquals(listOf("title:m3"), ids)
         }
         assertEquals(2, calls)
+    }
+
+    /** These tests run on a computer, which accepts patterns that stop the app on a TV as soon as the class loads. */
+    @Test fun noPatternNamesAScriptInAWayAndroidRefuses() {
+        val files = java.io.File("src/main/java").walk().filter { it.extension == "kt" }.toList()
+        assertTrue(files.size > 50)
+        assertEquals(emptyList<String>(), files.filter { f -> Regex("""\\[pP]\{(Is|In|java)""").containsMatchIn(f.readText()) }.map { it.name })
+    }
+
+    @Test fun watchingFilmsInEnglishDoesNotMakeEveryEnglishFilmAPick() {
+        fun liked(index: Int, language: String) = Picks.Watched(Facts.parse("title:m$index",
+            JSONObject("""{"title":"Liked $index","original_language":"$language"}"""), true, "US"), Taste.Verdict.TWICE, false, 0)
+        val profile = Picks.profile((1..6).map { liked(it, "en") } + listOf(liked(7, "ta"), liked(8, "ta")), 0)
+        assertNull(profile["l:en"])
+        assertNotNull(profile["l:ta"])
+        val other = Picks.Cand("title:m9", "Fogmill", "app", "", null, listOf(Facts.Tag("language", "en")), 7.0, 90)
+        assertFalse(Ranking.prepare(profile, listOf(other)).single().eligible)
     }
 
     @Test fun budgetSurvivesFeedbackAndRestartsAndResetsOnTheNextViewingDay() {

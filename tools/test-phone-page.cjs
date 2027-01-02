@@ -186,7 +186,7 @@ async function test(browser) {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   const calls = [];
-  let finishSlow, alreadyPaired = false, tvField = false;
+  let finishSlow, alreadyPaired = false, tvField = false, restart = '';
   await context.route('**/*', route => {
     const url = route.request().url();
     assert(url.startsWith(site));
@@ -215,7 +215,7 @@ async function test(browser) {
     if (req.value === 'slow') return new Promise(resolve => { finishSlow = resolve; });
     if (alreadyPaired && req.op === 'pair') return {rejected:true};
     if (req.op === 'info') return {overview:'A <b>quiet</b> night',cast:'Holly Fern',trailer:true};
-    if (req.op === 'searchTargets') return {items:[
+    if (req.op === 'searchTargets') return {...(restart ? {restart} : {}), items:[
       ...(tvField ? [{ref:'field1', title:'Netflix', field:true, prompt:tvField, icon}] : []),
       {ref:'direct1', title:'YouTube', field:false, icon}
     ]};
@@ -296,6 +296,13 @@ async function test(browser) {
   await page.evaluate(() => checkTV());
   assert(await field.isHidden());
   tvField = false;
+  // After an update the TV has to start again before it can read a field.
+  restart = 'Sun NXT';
+  await page.evaluate(() => checkTV());
+  await page.getByText('To type in Sun NXT from here, restart your TV once.').waitFor();
+  restart = '';
+  await page.evaluate(() => checkTV());
+  await page.locator('#restart').waitFor({state:'hidden'});
   await input.fill('Indian films');
   await page.getByText(title, {exact:true}).waitFor();
   tvField = 'focus3';

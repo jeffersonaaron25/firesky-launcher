@@ -490,7 +490,7 @@ class HomeState {
         val recent = going.sortedByDescending { it.second }.mapNotNull { (card, at) ->
             if (card.hideId in hiddenCards || card.hideId in skippedToday) return@mapNotNull null
             if (card.unstartedEpisode) return@mapNotNull card
-            val id = "progress:${card.hideId}:$at"
+            val id = "${Passed.PROGRESS}${card.hideId}:$at"
             if (Passed.ignored(id, day) >= Passed.DAYS) null else card.copy(progressId = id)
         }.sortedBy { Passed.ignored(it.progressId, day) >= 2 }
         val habit = usual?.takeIf { it.pkg !in hiddenApps && it.pkg !in hidden && "usual:${it.pkg}" !in hiddenCards }

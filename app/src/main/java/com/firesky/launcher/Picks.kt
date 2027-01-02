@@ -114,9 +114,10 @@ object Picks {
             val tags = v.info.tags.distinctBy { it.id }.filter(::counts)
             val keywords = tags.count { it.role == "kw" }
             for (tag in tags) {
-                // Passing on a film says little about its country or language.
+                // Passing on a film says little about its country or language. Nor does watching
+                // films in English, as most of any catalogue is: every other film would qualify.
                 if (tag.role == "country" || tag.role == "language") {
-                    if (base <= 0 || v.saved) continue
+                    if (base <= 0 || v.saved || tag.id == "l:en") continue
                 }
                 val w = profile.getOrPut(tag.id) { Weight(tag.id, tag.name, tag.role, 0f, ArrayList()) }
                 val slight = (v.hidden || v.verdict == Taste.Verdict.LEFT) && tag.id.startsWith("p:")

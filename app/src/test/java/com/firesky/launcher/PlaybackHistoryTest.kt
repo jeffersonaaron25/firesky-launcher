@@ -144,5 +144,26 @@ class PlaybackHistoryTest {
         } finally { Passed.trial(null) }
     }
 
+    @Test fun aPositionIsNeverGivenToTheNextTitleOpened() {
+        fun named(title: String?, sub: String? = null) = MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE, title).putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, sub).build()
+        assertTrue(PlaybackHistory.another(named("Cloudrail"), named("Bluebird")))
+        assertTrue(PlaybackHistory.another(named("Cloudrail", "S1 E2"), named("Cloudrail", "Season 1, Episode 3")))
+        // A title or an episode number that only arrives after the pause belongs to what was paused.
+        assertFalse(PlaybackHistory.another(null, named("Cloudrail")))
+        assertFalse(PlaybackHistory.another(named(null), named("Cloudrail")))
+        assertFalse(PlaybackHistory.another(named("Cloudrail"), named("Cloudrail", "S1 E2")))
+        assertFalse(PlaybackHistory.another(named("Cloudrail", "S1 E2"), named("Cloudrail", "Season 1 · Episode 2")))
+        assertFalse(PlaybackHistory.another(named("Cloudrail"), named(null)))
+    }
+
+    @Test fun twoEpisodesOfAShowShareOneCardButFilmsDoNot() {
+        fun item(id: String, title: String, episode: Int?, at: Long) = Watching.Item(prime, id, title, episode?.let { 1 }, episode,
+            null, "link-$id", Long.MAX_VALUE, null, hour / 4, hour, at)
+        Watching.save(ctx, prime, listOf(item("a", "Cloudrail", 3, now - 9), item("b", "Cloudrail", 4, now - 5),
+            item("c", "Bluebird", null, now - 7), item("d", "Bluebird", null, now - 8)))
+        assertEquals(listOf("b", "c", "d"), Watching.latest(ctx, now).map { it.id })
+    }
+
     private fun HomeState.firstApp() = tonight().first().pkg
 }

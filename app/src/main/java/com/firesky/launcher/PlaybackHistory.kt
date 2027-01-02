@@ -59,6 +59,21 @@ internal object PlaybackHistory {
                 null, null, 0, key?.let { k -> Links.to(pkg, k) }, it.getLong("pos"), it.getLong("dur"), it.getLong("at"), key)
         }
 
+    private fun titleOf(meta: MediaMetadata?) = (meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)?.ifBlank { null }
+        ?: meta?.getString(MediaMetadata.METADATA_KEY_TITLE))?.trim()?.take(180)?.takeIf { it.isNotBlank() }?.let(::plain)
+
+    private fun episodeOf(meta: MediaMetadata?) = episode.find(meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE).orEmpty())
+
+    /** Whether [now] names a different film or episode from [before], rather than adding to what was known. */
+    fun another(before: MediaMetadata?, now: MediaMetadata): Boolean {
+        val was = titleOf(before) ?: return false
+        val title = titleOf(now) ?: return false
+        if (was != title) return true
+        val from = episodeOf(before) ?: return false
+        val to = episodeOf(now) ?: return false
+        return from.groupValues.drop(1).map(String::toInt) != to.groupValues.drop(1).map(String::toInt)
+    }
+
     private fun art(ctx: Context, id: String) = File(ctx.cacheDir, "resume-$id.jpg")
     fun picture(ctx: Context, item: Watching.Item): File? =
         if (item.id.startsWith("session-") && item.id.matches(Regex("session-[0-9a-f-]{36}")))
@@ -70,11 +85,10 @@ internal object PlaybackHistory {
         val old = before.filter { live(it, now) }
         // Netflix and Kodi have first-party title records. Don't infer titles from
         // web pages, music players or short clips without an episode label.
-        val ep = episode.find(meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE).orEmpty())
+        val ep = episodeOf(meta)
         val named = pkg in Taste.VIDEO && pkg != "com.netflix.ninja" && pkg != Kodi.PKG &&
             (duration == 0L || duration >= 20 * 60_000L || ep != null)
-        val title = if (named) (meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)?.ifBlank { null }
-            ?: meta?.getString(MediaMetadata.METADATA_KEY_TITLE))?.trim()?.take(180)?.takeIf { it.isNotBlank() }?.let(::plain) else null
+        val title = if (named) titleOf(meta) else null
         val season = ep?.takeIf { title != null }?.groupValues?.get(1)?.toIntOrNull()
         val number = ep?.takeIf { title != null }?.groupValues?.get(2)?.toIntOrNull()
         val previous = old.firstOrNull { it.optString("pkg") == pkg && it.optString("title") == title.orEmpty() }

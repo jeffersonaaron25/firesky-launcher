@@ -30,6 +30,7 @@ class AppSearchTest {
     private var id = "search_src_text"
     private var secret = false
     private var focused = true
+    private var covered = false
     private var now = 0L
     private val sent = mutableListOf<String>()
     private val opened = mutableListOf<String>()
@@ -39,7 +40,7 @@ class AppSearchTest {
             viewIdResourceName = "$pkg:id/$id"
             text = "Private TV contents"
             inputType = input
-            isVisibleToUser = true
+            isVisibleToUser = !covered
             isEditable = true
             isFocused = focused
             isEnabled = true
@@ -119,6 +120,82 @@ class AppSearchTest {
         pkg = "mail"
         noField()
         assertTrue(sent.isEmpty() && opened.isEmpty())
+    }
+
+    /** Sun NXT has letters of its own. The remote moves over them, and the box they fill is never selected. */
+    @Test fun aBoxTheRemoteNeverSelectsIsFoundByItsIdWhileItsScreenIsOpen() {
+        val sun = "com.suntv.sunnxt"
+        val shown = apps + (sun to AppEntry(sun, "Sun NXT", Intent(), null, null, Color.Gray))
+        val letters = View(ctx)
+        val box = View(ctx)
+        var open = true
+        var kind = InputType.TYPE_CLASS_TEXT
+        var words = "Start Typing"
+        var restart: String? = null
+        val asked = mutableSetOf<String>()
+        fun node(v: View, name: String, edit: Boolean) = AccessibilityNodeInfo.obtain(v).apply {
+            packageName = sun
+            viewIdResourceName = "$sun:id/$name"
+            inputType = kind
+            isVisibleToUser = open
+            isEditable = edit
+            isFocused = !edit
+            isEnabled = true
+            hintText = words
+            addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT)
+            shadowOf(this).setOnPerformActionListener { _, args ->
+                sent += args.getCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE).toString()
+                true
+            }
+        }
+        val api = AppSearch(ctx, focus = { node(letters, "buttonA", false) },
+            named = { pkg, id -> asked += "$pkg/$id"; node(box, id, true) }, waiting = { restart },
+            focusGeneration = { generation }, canSearch = { false }, clock = { now })
+        fun all(visible: Map<String, AppEntry> = shown) = runBlocking { api.list(visible) { true } }
+        fun field() = all().getJSONArray("items").let { a -> List(a.length()) { a.getJSONObject(it) } }.firstOrNull { it.getBoolean("field") }
+        val first = field()!!
+        assertEquals("Sun NXT", first.getString("title"))
+        generation++ // the remote moved to another letter
+        assertEquals(first.getString("prompt"), field()!!.getString("prompt"))
+        generation++
+        assertTrue(runBlocking { api.send(first.getString("ref"), "எந்திரன்", shown) { true } }.optBoolean("ok"))
+        assertEquals(listOf("எந்திரன்"), sent)
+        assertEquals(setOf("$sun/search_text"), asked)
+        val stale = field()!!.getString("ref")
+        open = false
+        assertNull(field())
+        assertFalse(runBlocking { api.send(stale, "late", shown) { true } }.optBoolean("ok"))
+        open = true
+        for (private in listOf("PIN", "Enter pin", "Card number", "Your pincode", "Email")) {
+            words = private
+            assertNull(private, field())
+        }
+        words = "Start Typing"
+        assertNotNull(field())
+        kind = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        assertNull(field())
+        // The hint to restart is only for an app where typing will work, and only while it's in use.
+        assertFalse(all().has("restart"))
+        restart = netflix
+        assertFalse(all().has("restart"))
+        restart = sun
+        assertEquals("Sun NXT", all().getString("restart"))
+        asked.clear()
+        assertFalse(all(apps).has("restart"))
+        assertTrue(asked.isEmpty())
+    }
+
+    @Test fun kodiIsNotOfferedASearchItCannotTake() {
+        focused = false
+        val kodi = Kodi.PKG to AppEntry(Kodi.PKG, "Kodi", Intent(), null, null, Color.Gray)
+        val items = runBlocking { api.list(apps + kodi) { true } }.getJSONArray("items")
+        assertEquals(listOf("Netflix", YOUTUBE), List(items.length()) { items.getJSONObject(it).getString("title") })
+    }
+
+    @Test fun theTvsOwnKeyboardHidesTheFieldItFills() {
+        covered = true
+        assertTrue(send(ref()))
+        assertEquals(1, sent.size)
     }
 
     @Test fun directTargetsAreIssuedByTheTvAndCannotBeChosenByPackage() {

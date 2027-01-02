@@ -680,6 +680,16 @@ class HomeScreenTest {
         rule.onAllNodesWithText("3 min in").assertCountEquals(1)
     }
 
+    @Test fun titlesFromOnePlayerCanBeToldApartWithoutPictures() {
+        fun item(id: String, title: String, at: Long) = Watching.Item("com.netflix.ninja", id, title, null, null, null, null, 0, null,
+            20 * 60_000L, 90 * 60_000L, System.currentTimeMillis() - at)
+        s.watching = listOf(item("session-a", "Cloudrail", 1), item("session-b", "Night Harbour", 2))
+        settle()
+        // Once on its card, and once more in large type for the one that's selected.
+        rule.onAllNodesWithText("Cloudrail").assertCountEquals(2)
+        rule.onAllNodesWithText("Night Harbour").assertCountEquals(1)
+    }
+
     @Test fun aShowInProgressIsNotSuggestedAgainAndUsualIsAnAlternative() {
         val pkg = "com.netflix.ninja"
         s.watching = listOf(Watching.Item(pkg, "first", "Show 1", 2, 4, null, null, 0, null,

@@ -9,11 +9,13 @@ put on a TV between releases (1.2.1, 1.2.2), which the next release always repla
 Before tagging a release, rename **Unreleased** to its version and date, like `## 1.2.0 - 2026-11-20`.
 The release workflow publishes that section as the release notes, and stops if it has none.
 
-## Unreleased
+## 1.18.0 - 2027-01-02
 
 - Continue more titles or open a familiar app beside them
 - Find more films in the languages you watch
-- Search in supported TV apps from your phone
+- Type in Sun NXT’s search from your phone
+- Restart the TV once after updating to type from your phone
+- Your phone remembers that FireSky is on its home screen
 
 ## 1.17.0 - 2027-01-01
 

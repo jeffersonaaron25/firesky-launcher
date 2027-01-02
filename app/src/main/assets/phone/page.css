@@ -125,3 +125,4 @@ dialog h2 { font-size:1.4rem; line-height:1.3; margin:.3rem 0 1rem; overflow-wra
 #appMark img, #appTargets img { width:2rem; height:2rem; display:block; border-radius:.5rem }
 #appMark span, #appTargets span { color:var(--accent); font-weight:700 }
 #appMark { flex:none }
+#restart { color:var(--muted); margin:.75rem .2rem 0 }

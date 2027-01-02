@@ -261,7 +261,9 @@ object Watching {
             Item(item.pkg, item.id, item.title, item.season, item.episode, item.art, item.link, item.linkUntil,
                 item.page, sample.progressMs, sample.durationMs.takeIf { it > 0 } ?: item.durationMs, sample.watchedAt)
         }
-        return (combined + sessions).sortedByDescending { it.watchedAt }.distinctBy { it.key }.take(12)
+        // A service can list two episodes of a show. The one watched last is where you are.
+        return (combined + sessions).sortedByDescending { it.watchedAt }.distinctBy { it.key }
+            .distinctBy { if (it.season != null) it.pkg + "/" + it.title.lowercase() else it.key }.take(12)
     }
 
     /** Every list as last saved, whatever its age. */

@@ -130,10 +130,17 @@ class MediaListener : NotificationListenerService() {
 
                 override fun onMetadataChanged(metadata: MediaMetadata?) {
                     if (metadata != null) {
+                        val before = lastMeta
                         lastMeta = metadata
-                        // Some players only supply the title after the pause callback.
-                        val paused = c.playbackState?.takeIf { it.state == PlaybackState.STATE_PAUSED }
-                        if (paused != null) Resume.save(this@MediaListener, c.packageName, paused, null, metadata)
+                        if (PlaybackHistory.another(before, metadata)) {
+                            // Something else is being opened. The position so far is the last title's.
+                            playing?.let { Resume.save(this@MediaListener, c.packageName, null, it, before) }
+                            playing = null
+                        } else {
+                            // Some players only supply the title after the pause callback.
+                            val paused = c.playbackState?.takeIf { it.state == PlaybackState.STATE_PAUSED }
+                            if (paused != null) Resume.save(this@MediaListener, c.packageName, paused, null, metadata)
+                        }
                     }
                     Playing.report(c.packageName, c.playbackState, metadata)
                     Music.report(c.packageName, c.playbackState, metadata)
